@@ -47,7 +47,7 @@ public class SellerOrderController {
     }
 
     /**
-     * 商家确认：客户下单 → 商家确认
+     * 商家确认：已支付 → 商家确认（未支付订单不能确认）
      */
     @PostMapping("/{id}/confirm")
     public Result<OrderDetail> confirm(@PathVariable Long id) {
@@ -63,19 +63,11 @@ public class SellerOrderController {
     }
 
     /**
-     * 开始发货：备货完成 → 开始发货，校验库存但不扣减
+     * 开始发货：备货完成 → 开始发货，确认本单预占库存仍然有效
      */
     @PostMapping("/{id}/ship")
     public Result<OrderDetail> ship(@PathVariable Long id) {
         return Result.success(orderService.ship(id));
-    }
-
-    /**
-     * 交易完成：开始发货 → 交易完成，扣减库存
-     */
-    @PostMapping("/{id}/complete")
-    public Result<OrderDetail> complete(@PathVariable Long id) {
-        return Result.success(orderService.complete(id));
     }
 
     /**

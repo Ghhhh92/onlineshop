@@ -64,6 +64,47 @@ public interface ProductMapper extends BaseMapper<Product> {
     }
 
     /**
+     * 预占库存（挑战需求 C）：可用库存（stock - reserved_stock）足够时占住 quantity 件。
+     * 检查和预占在同一条 UPDATE 里完成，多笔订单同时下单也不会超卖。
+     */
+    default boolean reserveStock(Long id, int quantity) {
+        return update(null, Wrappers.<Product>lambdaUpdate()
+                .setSql("reserved_stock = reserved_stock + {0}", quantity)
+                .eq(Product::getId, id)
+                .apply("stock - reserved_stock >= {0}", quantity)) > 0;
+    }
+
+    /**
+     * 释放预占：取消、支付超时时把预占量还回去
+     */
+    default boolean releaseReservation(Long id, int quantity) {
+        return update(null, Wrappers.<Product>lambdaUpdate()
+                .setSql("reserved_stock = reserved_stock - {0}", quantity)
+                .eq(Product::getId, id)
+                .ge(Product::getReservedStock, quantity)) > 0;
+    }
+
+    /**
+     * 交易完成：把预占转为实际扣减，库存和预占量同时减少
+     */
+    default boolean completeReservation(Long id, int quantity) {
+        return update(null, Wrappers.<Product>lambdaUpdate()
+                .setSql("stock = stock - {0}, reserved_stock = reserved_stock - {0}", quantity)
+                .eq(Product::getId, id)
+                .ge(Product::getStock, quantity)
+                .ge(Product::getReservedStock, quantity)) > 0;
+    }
+
+    /**
+     * 售后退货回补库存
+     */
+    default boolean increaseStock(Long id, int quantity) {
+        return update(null, Wrappers.<Product>lambdaUpdate()
+                .setSql("stock = stock + {0}", quantity)
+                .eq(Product::getId, id)) > 0;
+    }
+
+    /**
      * 买家能看到的商品：在售和交易中（已冻结）的，可按类别筛选，也可按关键词搜索名称或描述，按发布时间倒序分页
      */
     default Page<Product> selectBuyerPage(Page<Product> page, Long categoryId, String keyword) {

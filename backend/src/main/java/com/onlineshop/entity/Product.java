@@ -38,6 +38,9 @@ public class Product {
     /** 库存数量，减到 0 时自动下架 */
     private Integer stock;
 
+    /** 已预占库存（挑战需求 C）：下单预占，取消 / 超时释放，交易完成时转为实际扣减 */
+    private Integer reservedStock;
+
     /** 所属二级类别 id，为空表示未分类 */
     private Long categoryId;
 

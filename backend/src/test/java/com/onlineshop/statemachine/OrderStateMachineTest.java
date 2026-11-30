@@ -12,20 +12,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 订单状态机（挑战需求 B）：五个业务状态按序推进，客户/商家的取消边界，终态不可再流转。
+ * 订单状态机（挑战需求 C）：7 个流转状态按序推进，未支付不能确认，客户/商家的取消边界，终态不可再流转。
  *
  * @author 高佳豪
- * @date 2026-11-17
+ * @date 2026-11-30
  */
 class OrderStateMachineTest {
 
     private final OrderStateMachine machine = new OrderStateMachine();
 
     @Test
-    @DisplayName("正常推进：客户下单 → 商家确认 → 备货完成 → 开始发货 → 交易完成")
+    @DisplayName("正常推进：客户下单 → 待支付 → 已支付 → 商家确认 → 备货完成 → 开始发货 → 交易完成")
     void happyPath() {
         CustomerOrder order = order(OrderStatus.PENDING);
 
+        machine.pay(order);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.UNPAID);
+        machine.paid(order);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
         machine.confirm(order);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
         machine.prepare(order);
@@ -37,10 +41,13 @@ class OrderStateMachineTest {
     }
 
     @Test
-    @DisplayName("不能跳过中间状态：客户下单不能直接发货或完成")
+    @DisplayName("不能跳过中间状态：未支付不能确认，客户下单不能直接发货或完成")
     void cannotSkipStates() {
         CustomerOrder order = order(OrderStatus.PENDING);
 
+        assertThatThrownBy(() -> machine.confirm(order))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("非法状态流转");
         assertThatThrownBy(() -> machine.ship(order))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("非法状态流转");
@@ -50,9 +57,20 @@ class OrderStateMachineTest {
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
     }
 
+    @Test
+    @DisplayName("待支付不能跳过支付直接确认")
+    void unpaidCannotConfirm() {
+        CustomerOrder order = order(OrderStatus.UNPAID);
+
+        assertThatThrownBy(() -> machine.confirm(order))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("非法状态流转");
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.UNPAID);
+    }
+
     @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = {"PENDING", "CONFIRMED", "PREPARED"})
-    @DisplayName("客户取消：开始发货之前的三个状态都可以取消")
+    @EnumSource(value = OrderStatus.class, names = {"PENDING", "UNPAID", "PAID", "CONFIRMED", "PREPARED"})
+    @DisplayName("客户取消：开始发货之前的五个状态都可以取消，含未支付与已支付")
     void customerCanCancelBeforeShipping(OrderStatus status) {
         CustomerOrder order = order(status);
 
@@ -74,8 +92,9 @@ class OrderStateMachineTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = {"PENDING", "CONFIRMED", "PREPARED", "SHIPPED"})
-    @DisplayName("商家取消：交易完成之前的四个状态都可以取消，含已发货")
+    @EnumSource(value = OrderStatus.class,
+            names = {"PENDING", "UNPAID", "PAID", "CONFIRMED", "PREPARED", "SHIPPED"})
+    @DisplayName("商家取消：交易完成之前的六个状态都可以取消，含已发货")
     void sellerCanCancelBeforeCompleted(OrderStatus status) {
         CustomerOrder order = order(status);
 
