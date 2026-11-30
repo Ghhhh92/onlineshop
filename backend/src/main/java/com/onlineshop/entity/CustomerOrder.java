@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.onlineshop.enums.OrderStatus;
+import com.onlineshop.enums.PaymentMethod;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -34,6 +35,12 @@ public class CustomerOrder {
 
     /** 订单总金额 */
     private BigDecimal totalAmount;
+
+    /** 支付方式，未支付时为空 */
+    private PaymentMethod payMethod;
+
+    /** 支付成功时间，未支付时为空 */
+    private LocalDateTime payTime;
 
     /** 下单时间 */
     private LocalDateTime createTime;

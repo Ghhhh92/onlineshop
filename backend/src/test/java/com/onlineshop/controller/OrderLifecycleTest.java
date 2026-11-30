@@ -53,6 +53,9 @@ class OrderLifecycleTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private com.onlineshop.service.OrderService orderService;
+
     private MockHttpSession customer;
     private MockHttpSession seller;
 
@@ -123,10 +126,14 @@ class OrderLifecycleTest {
     }
 
     @Test
-    @DisplayName("完整推进：确认、备货完成、开始发货都不扣库存，交易完成时扣减，库存归零转为售罄")
+    @DisplayName("完整推进：下单预占库存，确认、备货、发货不扣减，客户确认收货时转为实际扣减")
     void fullLifecycle() throws Exception {
         Product product = product("台灯", "35.00", 5);
-        long orderId = place(product, 2);
+        long orderId = placeAndPay(product, 2);
+
+        Product reserved = productMapper.selectById(product.getId());
+        assertThat(reserved.getStock()).isEqualTo(5);
+        assertThat(reserved.getReservedStock()).isEqualTo(2);
 
         mockMvc.perform(post("/api/seller/order/" + orderId + "/confirm").session(seller))
                 .andExpect(status().isOk())
@@ -139,12 +146,13 @@ class OrderLifecycleTest {
                 .andExpect(jsonPath("$.data.status").value("SHIPPED"));
         assertThat(productMapper.selectById(product.getId()).getStock()).isEqualTo(5);
 
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/complete").session(seller))
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/confirm-receipt").session(customer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("COMPLETED"));
 
         Product after = productMapper.selectById(product.getId());
         assertThat(after.getStock()).isEqualTo(3);
+        assertThat(after.getReservedStock()).isZero();
         assertThat(after.getStatus()).isEqualTo(ProductStatus.ON_SALE);
     }
 
@@ -152,35 +160,40 @@ class OrderLifecycleTest {
     @DisplayName("交易完成扣到 0：商品自动转为售罄")
     void completeToZeroBecomesSalesOut() throws Exception {
         Product product = product("孤品", "99.00", 2);
-        long orderId = place(product, 2);
+        long orderId = placeAndPay(product, 2);
         advanceToShipped(orderId);
 
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/complete").session(seller))
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/confirm-receipt").session(customer))
                 .andExpect(status().isOk());
 
         Product after = productMapper.selectById(product.getId());
         assertThat(after.getStock()).isZero();
+        assertThat(after.getReservedStock()).isZero();
         assertThat(after.getStatus()).isEqualTo(ProductStatus.SALES_OUT);
     }
 
     @Test
-    @DisplayName("开始发货校验库存：已发货量加本单数量超过库存时拒绝发货，订单停在备货完成")
-    void shipRejectsWhenStockNotEnough() throws Exception {
+    @DisplayName("库存预占：可用库存不足时下单拦截，取消后释放预占可以再下单")
+    void reservationPreventsOversell() throws Exception {
         Product product = product("台灯", "35.00", 2);
         long first = place(product, 2);
-        advanceToShipped(first);
 
-        // 第二笔订单同样买 2 件：已发货 2 件占住了库存，再发就超了
-        long second = place(product, 2);
-        mockMvc.perform(post("/api/seller/order/" + second + "/confirm").session(seller));
-        mockMvc.perform(post("/api/seller/order/" + second + "/prepare").session(seller));
-
-        mockMvc.perform(post("/api/seller/order/" + second + "/ship").session(seller))
+        mockMvc.perform(post("/api/customer/order")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productId\":" + product.getId() + ",\"quantity\":2}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("商品「台灯」库存不足，无法发货"));
+                .andExpect(jsonPath("$.message").value("商品「台灯」库存不足"));
 
-        mockMvc.perform(get("/api/seller/order/" + second).session(seller))
-                .andExpect(jsonPath("$.data.status").value("PREPARED"));
+        mockMvc.perform(post("/api/customer/order/" + first + "/cancel").session(customer))
+                .andExpect(status().isOk());
+        assertThat(productMapper.selectById(product.getId()).getReservedStock()).isZero();
+
+        mockMvc.perform(post("/api/customer/order")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productId\":" + product.getId() + ",\"quantity\":2}"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -193,7 +206,12 @@ class OrderLifecycleTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELED"));
 
-        long shipped = place(product, 1);
+        long paid = placeAndPay(product, 1);
+        mockMvc.perform(post("/api/customer/order/" + paid + "/cancel").session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELED"));
+
+        long shipped = placeAndPay(product, 1);
         advanceToShipped(shipped);
         mockMvc.perform(post("/api/customer/order/" + shipped + "/cancel").session(customer))
                 .andExpect(status().isBadRequest())
@@ -205,15 +223,15 @@ class OrderLifecycleTest {
     void sellerCancelBoundary() throws Exception {
         Product product = product("台灯", "35.00", 5);
 
-        long shipped = place(product, 1);
+        long shipped = placeAndPay(product, 1);
         advanceToShipped(shipped);
         mockMvc.perform(post("/api/seller/order/" + shipped + "/cancel").session(seller))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELED"));
 
-        long completed = place(product, 1);
+        long completed = placeAndPay(product, 1);
         advanceToShipped(completed);
-        mockMvc.perform(post("/api/seller/order/" + completed + "/complete").session(seller));
+        mockMvc.perform(post("/api/customer/order/" + completed + "/confirm-receipt").session(customer));
         mockMvc.perform(post("/api/seller/order/" + completed + "/cancel").session(seller))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("订单已交易完成，不能取消"));
@@ -272,6 +290,61 @@ class OrderLifecycleTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    @DisplayName("支付失败留在待支付，可以重新发起并支付成功")
+    void paymentFailureCanRetry() throws Exception {
+        Product product = product("台灯", "35.00", 5);
+        long orderId = place(product, 1);
+
+        MvcResult first = mockMvc.perform(post("/api/customer/order/" + orderId + "/payment")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"BANK_CARD\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String firstNo = objectMapper.readTree(first.getResponse().getContentAsString())
+                .path("data").path("paymentNo").asText();
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/payment/confirm")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentNo\":\"" + firstNo + "\",\"success\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("UNPAID"));
+
+        MvcResult second = mockMvc.perform(post("/api/customer/order/" + orderId + "/payment")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"ALIPAY\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String secondNo = objectMapper.readTree(second.getResponse().getContentAsString())
+                .path("data").path("paymentNo").asText();
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/payment/confirm")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentNo\":\"" + secondNo + "\",\"success\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PAID"))
+                .andExpect(jsonPath("$.data.payMethod").value("ALIPAY"));
+    }
+
+    @Test
+    @DisplayName("支付超时：超过 24 小时未支付自动取消，并释放预占库存")
+    void timeoutCancelsUnpaidOrder() throws Exception {
+        Product product = product("台灯", "35.00", 3);
+        long orderId = place(product, 2);
+        assertThat(productMapper.selectById(product.getId()).getReservedStock()).isEqualTo(2);
+
+        jdbcTemplate.update("UPDATE customer_order SET create_time = ? WHERE id = ?",
+                LocalDateTime.now().minusHours(25), orderId);
+        assertThat(orderService.cancelTimeoutOrders()).isEqualTo(1);
+
+        mockMvc.perform(get("/api/customer/order/" + orderId).session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELED"));
+        assertThat(productMapper.selectById(product.getId()).getReservedStock()).isZero();
+    }
+
     // ===== 辅助方法 =====
 
     private long place(Product product, int quantity) throws Exception {
@@ -283,6 +356,29 @@ class OrderLifecycleTest {
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         return body.path("data").path("id").asLong();
+    }
+
+    private void pay(long orderId) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/customer/order/" + orderId + "/payment")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"ALIPAY\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String paymentNo = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("paymentNo").asText();
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/payment/confirm")
+                        .session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentNo\":\"" + paymentNo + "\",\"success\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PAID"));
+    }
+
+    private long placeAndPay(Product product, int quantity) throws Exception {
+        long orderId = place(product, quantity);
+        pay(orderId);
+        return orderId;
     }
 
     private void advanceToShipped(long orderId) throws Exception {

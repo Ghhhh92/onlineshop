@@ -58,6 +58,10 @@ shop:
   upload:
     # 商品图片的保存目录，可用环境变量 UPLOAD_DIR 指定；Docker 部署时要挂载成数据卷，否则重建容器后图片丢失
     dir: ${UPLOAD_DIR:uploads}
+  order:
+    # 未支付订单超时时长（小时）与超时任务扫描间隔，测试环境可调短
+    pay-timeout-hours: 24
+    timeout-scan-ms: 60000
 
 logging:
   level:

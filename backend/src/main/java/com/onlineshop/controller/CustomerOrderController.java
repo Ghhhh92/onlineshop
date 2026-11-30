@@ -7,6 +7,9 @@ import com.onlineshop.dto.CreateOrderRequest;
 import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
 import com.onlineshop.dto.PageResult;
+import com.onlineshop.dto.PaymentConfirmRequest;
+import com.onlineshop.dto.PaymentInfo;
+import com.onlineshop.dto.PaymentRequest;
 import com.onlineshop.enums.OrderStatus;
 import com.onlineshop.service.OrderService;
 import jakarta.servlet.http.HttpSession;
@@ -76,6 +79,50 @@ public class CustomerOrderController {
     @PostMapping("/{id}/cancel")
     public Result<OrderDetail> cancel(@PathVariable Long id, HttpSession session) {
         return Result.success(orderService.cancelByCustomer(
+                CustomerSession.currentCustomerId(session), id));
+    }
+
+    /**
+     * 发起支付：客户下单 → 待支付，返回支付单
+     */
+    @RequireCustomerLogin
+    @PostMapping("/{id}/payment")
+    public Result<PaymentInfo> startPayment(@PathVariable Long id,
+                                            @Valid @RequestBody PaymentRequest request,
+                                            HttpSession session) {
+        return Result.success(orderService.startPayment(
+                CustomerSession.currentCustomerId(session), id, request.method()));
+    }
+
+    /**
+     * 模拟支付结果：成功转已支付，失败留在待支付
+     */
+    @RequireCustomerLogin
+    @PostMapping("/{id}/payment/confirm")
+    public Result<OrderDetail> confirmPayment(@PathVariable Long id,
+                                              @Valid @RequestBody PaymentConfirmRequest request,
+                                              HttpSession session) {
+        return Result.success(orderService.confirmPayment(
+                CustomerSession.currentCustomerId(session), id, request.paymentNo(), request.success()));
+    }
+
+    /**
+     * 查询当前支付单，没有时返回 null
+     */
+    @RequireCustomerLogin
+    @GetMapping("/{id}/payment")
+    public Result<PaymentInfo> payment(@PathVariable Long id, HttpSession session) {
+        return Result.success(orderService.latestPayment(
+                CustomerSession.currentCustomerId(session), id));
+    }
+
+    /**
+     * 客户确认收货：开始发货 → 交易完成，预占库存转为实际扣减
+     */
+    @RequireCustomerLogin
+    @PostMapping("/{id}/confirm-receipt")
+    public Result<OrderDetail> confirmReceipt(@PathVariable Long id, HttpSession session) {
+        return Result.success(orderService.confirmReceipt(
                 CustomerSession.currentCustomerId(session), id));
     }
 }

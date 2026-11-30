@@ -7,6 +7,9 @@ import com.onlineshop.entity.CustomerOrder;
 import com.onlineshop.enums.OrderStatus;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 /**
  * 订单数据访问。
  *
@@ -24,6 +27,16 @@ public interface CustomerOrderMapper extends BaseMapper<CustomerOrder> {
         return selectOne(Wrappers.<CustomerOrder>lambdaQuery()
                 .eq(CustomerOrder::getId, id)
                 .last("FOR UPDATE"));
+    }
+
+    /**
+     * 下单时间早于 cutoff 的未支付订单（客户下单、待支付），支付超时任务用
+     */
+    default List<CustomerOrder> selectUnpaidCreatedBefore(LocalDateTime cutoff) {
+        return selectList(Wrappers.<CustomerOrder>lambdaQuery()
+                .in(CustomerOrder::getStatus, OrderStatus.PENDING, OrderStatus.UNPAID)
+                .le(CustomerOrder::getCreateTime, cutoff)
+                .orderByAsc(CustomerOrder::getId));
     }
 
     /**

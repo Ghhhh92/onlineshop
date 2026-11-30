@@ -3,6 +3,7 @@ package com.onlineshop.dto;
 import com.onlineshop.entity.CustomerOrder;
 import com.onlineshop.entity.CustomerOrderItem;
 import com.onlineshop.enums.OrderStatus;
+import com.onlineshop.enums.PaymentMethod;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -16,9 +17,11 @@ import java.util.List;
  * @param id               订单 id
  * @param orderNo          订单号
  * @param status           状态值
- * @param statusText       状态中文：客户下单 / 商家确认 / 备货完成 / 开始发货 / 交易完成 / 已取消
+ * @param statusText       状态中文：客户下单 / 待支付 / 已支付 / 商家确认 / 备货完成 / 开始发货 / 交易完成 / 已取消
  * @param totalAmount      订单总金额
  * @param createTime       下单时间
+ * @param payMethod        支付方式，未支付时为 null
+ * @param payTime          支付成功时间，未支付时为 null
  * @param customerUsername 下单客户的用户名，客户侧查看时为 null
  * @param customerPhone    下单客户的联系电话，客户侧查看时为 null
  * @param items            商品明细
@@ -27,6 +30,7 @@ import java.util.List;
  */
 public record OrderDetail(Long id, String orderNo, OrderStatus status, String statusText,
                           BigDecimal totalAmount, LocalDateTime createTime,
+                          PaymentMethod payMethod, LocalDateTime payTime,
                           String customerUsername, String customerPhone,
                           List<OrderItemInfo> items) {
 
@@ -44,6 +48,7 @@ public record OrderDetail(Long id, String orderNo, OrderStatus status, String st
                                  String customerUsername, String customerPhone) {
         return new OrderDetail(order.getId(), order.getOrderNo(), order.getStatus(),
                 order.getStatus().getDesc(), order.getTotalAmount(), order.getCreateTime(),
+                order.getPayMethod(), order.getPayTime(),
                 customerUsername, customerPhone,
                 items.stream().map(OrderItemInfo::of).toList());
     }

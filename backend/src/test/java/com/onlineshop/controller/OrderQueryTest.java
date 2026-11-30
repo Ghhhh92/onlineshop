@@ -191,7 +191,7 @@ class OrderQueryTest {
         mockMvc.perform(get("/api/seller/order/list").session(seller))
                 .andExpect(jsonPath("$.data.total").value(2));
 
-        advanceToShipped(otherOrder);
+        advanceToShipped(otherOrder, other);
         mockMvc.perform(get("/api/seller/order/list").session(seller).param("status", "SHIPPED"))
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.records[0].status").value("SHIPPED"));
@@ -244,7 +244,28 @@ class OrderQueryTest {
         return data.path("id").asLong();
     }
 
+    private void pay(long orderId, MockHttpSession session) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/customer/order/" + orderId + "/payment")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"WECHAT\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String paymentNo = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("paymentNo").asText();
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/payment/confirm")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentNo\":\"" + paymentNo + "\",\"success\":true}"))
+                .andExpect(status().isOk());
+    }
+
     private void advanceToShipped(long orderId) throws Exception {
+        advanceToShipped(orderId, customer);
+    }
+
+    private void advanceToShipped(long orderId, MockHttpSession session) throws Exception {
+        pay(orderId, session);
         mockMvc.perform(post("/api/seller/order/" + orderId + "/confirm").session(seller))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/seller/order/" + orderId + "/prepare").session(seller))

@@ -9,18 +9,27 @@ import com.onlineshop.dto.PageResult;
 import com.onlineshop.entity.Customer;
 import com.onlineshop.entity.CustomerOrder;
 import com.onlineshop.entity.CustomerOrderItem;
+import com.onlineshop.entity.OrderPayment;
+import com.onlineshop.entity.OrderRefund;
 import com.onlineshop.entity.Product;
 import com.onlineshop.enums.OrderStatus;
+import com.onlineshop.enums.PaymentMethod;
+import com.onlineshop.enums.PaymentStatus;
 import com.onlineshop.enums.ProductStatus;
+import com.onlineshop.enums.RefundStatus;
 import com.onlineshop.mapper.CustomerMapper;
 import com.onlineshop.mapper.CustomerOrderItemMapper;
 import com.onlineshop.mapper.CustomerOrderMapper;
+import com.onlineshop.mapper.OrderPaymentMapper;
+import com.onlineshop.mapper.OrderRefundMapper;
 import com.onlineshop.mapper.ProductMapper;
 import com.onlineshop.statemachine.OrderStateMachine;
 import com.onlineshop.statemachine.ProductStateMachine;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.onlineshop.dto.PaymentInfo;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
@@ -56,8 +65,14 @@ public class OrderService {
     private final CustomerOrderItemMapper itemMapper;
     private final CustomerMapper customerMapper;
     private final ProductMapper productMapper;
+    private final OrderPaymentMapper paymentMapper;
+    private final OrderRefundMapper refundMapper;
     private final OrderStateMachine orderStateMachine;
     private final ProductStateMachine productStateMachine;
+
+    /** 未支付订单的超时时长（小时），默认 24；测试环境可调短 */
+    @Value("${shop.order.pay-timeout-hours:24}")
+    private long payTimeoutHours = 24;
 
     private final SecureRandom random = new SecureRandom();
 
@@ -91,6 +106,9 @@ public class OrderService {
         for (CustomerOrderItem item : items) {
             item.setOrderId(order.getId());
             itemMapper.insert(item);
+            if (!productMapper.reserveStock(item.getProductId(), item.getQuantity())) {
+                throw new BizException("商品「" + item.getProductName() + "」库存不足");
+            }
         }
         return OrderDetail.of(order, items);
     }
@@ -122,7 +140,9 @@ public class OrderService {
             if (product.getStatus() != ProductStatus.ON_SALE) {
                 throw new BizException("商品「" + product.getName() + "」已下架，不能下单");
             }
-            if (product.getStock() == null || product.getStock() < entry.getValue()) {
+            int available = (product.getStock() == null ? 0 : product.getStock())
+                    - (product.getReservedStock() == null ? 0 : product.getReservedStock());
+            if (available < entry.getValue()) {
                 throw new BizException("商品「" + product.getName() + "」库存不足");
             }
             CustomerOrderItem item = new CustomerOrderItem();
@@ -135,10 +155,93 @@ public class OrderService {
         return items;
     }
 
+    // ===== 支付 =====
+
+    /**
+     * 发起支付：客户下单 → 待支付，并生成支付单。
+     * 已经在待支付的订单再次发起时，复用未完成的支付单，只更新支付方式。
+     */
+    @Transactional
+    public PaymentInfo startPayment(Long customerId, Long orderId, PaymentMethod method) {
+        CustomerOrder order = getForUpdate(orderId);
+        requireOwner(order, customerId);
+        if (order.getStatus() == OrderStatus.PENDING) {
+            orderStateMachine.pay(order);
+        } else if (order.getStatus() != OrderStatus.UNPAID) {
+            throw new BizException("当前状态不可支付");
+        }
+
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        OrderPayment payment = paymentMapper.selectInitByOrderId(orderId);
+        if (payment == null) {
+            payment = new OrderPayment();
+            payment.setPaymentNo(nextNo("P", now));
+            payment.setOrderId(orderId);
+            payment.setMethod(method);
+            payment.setAmount(order.getTotalAmount());
+            payment.setStatus(PaymentStatus.INIT);
+            payment.setCreateTime(now);
+            paymentMapper.insert(payment);
+        } else {
+            payment.setMethod(method);
+            paymentMapper.updateById(payment);
+        }
+        orderMapper.updateById(order);
+        return PaymentInfo.of(payment);
+    }
+
+    /**
+     * 模拟支付结果：成功时待支付 → 已支付；失败时支付单置为失败，订单留在待支付可重新发起。
+     * 同一支付单重复确认成功按幂等处理。
+     */
+    @Transactional
+    public OrderDetail confirmPayment(Long customerId, Long orderId, String paymentNo, boolean success) {
+        CustomerOrder order = getForUpdate(orderId);
+        requireOwner(order, customerId);
+        OrderPayment payment = paymentMapper.selectByPaymentNo(paymentNo);
+        if (payment == null || !payment.getOrderId().equals(orderId)) {
+            throw new BizException(404, "支付单不存在");
+        }
+        if (payment.getStatus() == PaymentStatus.SUCCESS) {
+            return detailOf(order);
+        }
+        if (order.getStatus() != OrderStatus.UNPAID) {
+            throw new BizException("当前状态不可支付");
+        }
+
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        if (!success) {
+            payment.setStatus(PaymentStatus.FAILED);
+            paymentMapper.updateById(payment);
+            return detailOf(order);
+        }
+        payment.setStatus(PaymentStatus.SUCCESS);
+        payment.setPayTime(now);
+        paymentMapper.updateById(payment);
+
+        order.setPayMethod(payment.getMethod());
+        order.setPayTime(now);
+        orderStateMachine.paid(order);
+        orderMapper.updateById(order);
+        return detailOf(order);
+    }
+
+    /**
+     * 查询订单最近一次支付单，没有时返回 null
+     */
+    public PaymentInfo latestPayment(Long customerId, Long orderId) {
+        CustomerOrder order = orderMapper.selectById(orderId);
+        if (order == null || !order.getCustomerId().equals(customerId)) {
+            throw new BizException(404, "订单不存在");
+        }
+        OrderPayment payment = paymentMapper.selectLatestByOrderId(orderId);
+        return payment == null ? null : PaymentInfo.of(payment);
+    }
+
     // ===== 商家推进状态 =====
 
     /**
-     * 商家确认：客户下单 → 商家确认
+     * 商家确认：已支付 → 商家确认（未支付订单不能确认）
      */
     @Transactional
     public OrderDetail confirm(Long orderId) {
@@ -161,7 +264,7 @@ public class OrderService {
 
     /**
      * 开始发货：备货完成 → 开始发货。
-     * 逐商品校验「本商品已发货量 + 本单数量 ≤ 当前库存」，不满足则拒绝发货，订单停在备货完成。
+     * 下单时已经预占库存，这里只确认本单的预占量仍然有效（未被释放）。
      */
     @Transactional
     public OrderDetail ship(Long orderId) {
@@ -175,9 +278,8 @@ public class OrderService {
             if (product == null) {
                 throw new BizException("商品「" + item.getProductName() + "」不存在，无法发货");
             }
-            int shipped = itemMapper.shippedQuantity(item.getProductId());
-            int available = product.getStock() == null ? 0 : product.getStock();
-            if (shipped + item.getQuantity() > available) {
+            int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
+            if (reserved < item.getQuantity()) {
                 throw new BizException("商品「" + item.getProductName() + "」库存不足，无法发货");
             }
         }
@@ -187,18 +289,19 @@ public class OrderService {
     }
 
     /**
-     * 交易完成：开始发货 → 交易完成。
-     * 逐商品原子扣减库存，扣到 0 的商品经商品状态机转为售罄；任一商品库存不足则整单拦截。
+     * 客户确认收货：开始发货 → 交易完成。
+     * 逐商品把预占转为实际扣减，扣到 0 的商品经商品状态机转为售罄；任一商品预占不足则整单拦截。
      */
     @Transactional
-    public OrderDetail complete(Long orderId) {
+    public OrderDetail confirmReceipt(Long customerId, Long orderId) {
         CustomerOrder order = getForUpdate(orderId);
+        requireOwner(order, customerId);
         if (order.getStatus() != OrderStatus.SHIPPED) {
-            throw new BizException("只有开始发货的订单可以标记交易完成");
+            throw new BizException("只有开始发货的订单可以确认收货");
         }
         List<CustomerOrderItem> items = itemMapper.selectByOrderId(orderId);
         for (CustomerOrderItem item : items) {
-            if (!productMapper.decreaseStock(item.getProductId(), item.getQuantity())) {
+            if (!productMapper.completeReservation(item.getProductId(), item.getQuantity())) {
                 throw new BizException("商品「" + item.getProductName() + "」库存不足，无法完成交易");
             }
         }
@@ -218,28 +321,46 @@ public class OrderService {
     // ===== 取消 =====
 
     /**
-     * 客户取消：只能取消自己的订单，且只能在「开始发货」之前
+     * 客户取消：只能取消自己的订单，且只能在「开始发货」之前。
+     * 取消时释放预占库存；已支付订单写一条退款记录。
      */
     @Transactional
     public OrderDetail cancelByCustomer(Long customerId, Long orderId) {
         CustomerOrder order = getForUpdate(orderId);
-        if (!order.getCustomerId().equals(customerId)) {
-            throw new BizException(404, "订单不存在");
-        }
-        orderStateMachine.cancel(order, true);
-        orderMapper.updateById(order);
+        requireOwner(order, customerId);
+        cancelAndRestock(order, true);
         return detailOf(order);
     }
 
     /**
-     * 商家取消：交易完成之前都可以取消，含已发货
+     * 商家取消：交易完成之前都可以取消，含已发货。
+     * 取消时释放预占库存；已支付订单写一条退款记录。
      */
     @Transactional
     public OrderDetail cancelBySeller(Long orderId) {
         CustomerOrder order = getForUpdate(orderId);
-        orderStateMachine.cancel(order, false);
-        orderMapper.updateById(order);
+        cancelAndRestock(order, false);
         return detailOf(order);
+    }
+
+    /**
+     * 支付超时：客户下单 / 待支付状态超过配置时长未支付，自动取消并释放预占。
+     *
+     * @return 本次取消的订单数
+     */
+    @Transactional
+    public int cancelTimeoutOrders() {
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(payTimeoutHours);
+        int canceled = 0;
+        for (CustomerOrder candidate : orderMapper.selectUnpaidCreatedBefore(cutoff)) {
+            CustomerOrder order = orderMapper.selectByIdForUpdate(candidate.getId());
+            if (order == null || !order.getStatus().unpaid()) {
+                continue;
+            }
+            cancelAndRestock(order, true);
+            canceled++;
+        }
+        return canceled;
     }
 
     // ===== 查询 =====
@@ -284,6 +405,62 @@ public class OrderService {
     }
 
     // ===== 内部方法 =====
+
+    /**
+     * 客户只能操作自己的订单，别人的订单按不存在处理
+     */
+    private void requireOwner(CustomerOrder order, Long customerId) {
+        if (!order.getCustomerId().equals(customerId)) {
+            throw new BizException(404, "订单不存在");
+        }
+    }
+
+    /**
+     * 取消并释放预占：状态机校验 → 释放库存 → 已支付订单写退款记录
+     */
+    private void cancelAndRestock(CustomerOrder order, boolean byCustomer) {
+        boolean paid = isPaid(order.getStatus());
+        orderStateMachine.cancel(order, byCustomer);
+        releaseReservations(order);
+        if (paid) {
+            refund(order, null);
+        }
+        orderMapper.updateById(order);
+    }
+
+    /**
+     * 已支付及之后、未完成的状态：取消时需要退款
+     */
+    private static boolean isPaid(OrderStatus status) {
+        return status == OrderStatus.PAID || status == OrderStatus.CONFIRMED
+                || status == OrderStatus.PREPARED || status == OrderStatus.SHIPPED;
+    }
+
+    /**
+     * 释放订单明细占用的预占库存
+     */
+    private void releaseReservations(CustomerOrder order) {
+        for (CustomerOrderItem item : itemMapper.selectByOrderId(order.getId())) {
+            productMapper.releaseReservation(item.getProductId(), item.getQuantity());
+        }
+    }
+
+    /**
+     * 写一条退款记录，用于对账；本迭代按沙箱方式直接记为成功
+     */
+    private OrderRefund refund(CustomerOrder order, Long afterSaleId) {
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        OrderRefund refund = new OrderRefund();
+        refund.setRefundNo(nextNo("R", now));
+        refund.setOrderId(order.getId());
+        refund.setAfterSaleId(afterSaleId);
+        refund.setAmount(order.getTotalAmount());
+        refund.setStatus(RefundStatus.SUCCESS);
+        refund.setRefundTime(now);
+        refund.setCreateTime(now);
+        refundMapper.insert(refund);
+        return refund;
+    }
 
     private CustomerOrder getForUpdate(Long orderId) {
         CustomerOrder order = orderMapper.selectByIdForUpdate(orderId);
@@ -334,6 +511,13 @@ public class OrderService {
      * 订单号：下单时间到秒 + 4 位随机数字，唯一性由数据库唯一索引兜底
      */
     private String nextOrderNo(LocalDateTime now) {
-        return now.format(ORDER_NO_TIME) + String.format("%04d", random.nextInt(10000));
+        return nextNo("", now);
+    }
+
+    /**
+     * 支付单号、退款单号等业务编号：前缀 + 时间到秒 + 4 位随机数字
+     */
+    private String nextNo(String prefix, LocalDateTime now) {
+        return prefix + now.format(ORDER_NO_TIME) + String.format("%04d", random.nextInt(10000));
     }
 }
