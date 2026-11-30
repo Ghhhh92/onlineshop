@@ -178,6 +178,12 @@ class OrderLifecycleTest {
         Product product = product("台灯", "35.00", 2);
         long first = place(product, 2);
 
+        mockMvc.perform(get("/api/product/list").param("keyword", "台灯"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].stock").value(2))
+                .andExpect(jsonPath("$.data.records[0].reservedStock").value(2))
+                .andExpect(jsonPath("$.data.records[0].availableStock").value(0));
+
         mockMvc.perform(post("/api/customer/order")
                         .session(customer)
                         .contentType(MediaType.APPLICATION_JSON)
