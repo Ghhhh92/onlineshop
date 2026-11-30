@@ -266,7 +266,7 @@ public class CustomerShoppingService {
     private static ShoppingItem toItem(Long id, Long productId, int quantity,
                                        LocalDateTime createTime, Product product) {
         String status = product == null ? null : product.getStatus().name();
-        Integer stock = product == null ? null : product.getStock();
+        Integer stock = product == null ? null : availableStock(product);
         boolean delisted = product == null || product.getStatus() == ProductStatus.DELISTED;
         boolean available = product != null && product.getStatus() == ProductStatus.ON_SALE
                 && stock != null && stock > 0;
@@ -275,6 +275,15 @@ public class CustomerShoppingService {
                 product == null ? null : product.getPrice(),
                 product == null ? null : product.getImage(),
                 quantity, stock, status, delisted, available, createTime);
+    }
+
+    /**
+     * 可用库存 = 库存总量 - 已预占，购物车按可用库存展示与判断能否购买
+     */
+    private static int availableStock(Product product) {
+        int stock = product.getStock() == null ? 0 : product.getStock();
+        int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
+        return Math.max(0, stock - reserved);
     }
 
     private static CustomerFavorite favoriteOf(Long customerId, Long productId, LocalDateTime time) {

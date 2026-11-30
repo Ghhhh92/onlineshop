@@ -16,7 +16,9 @@ import java.util.List;
  * @param image       封面图片地址（第一张图片），没有图片时为 null
  * @param images      全部图片地址，按展示顺序排列，没有图片时为空数组
  * @param price       价格，固定两位小数
- * @param stock       库存数量
+ * @param stock       库存总量
+ * @param reservedStock 已预占库存
+ * @param availableStock 可用库存（库存总量 - 已预占），买家下单以它为准
  * @param categoryId  所属二级类别 id，未分类时为 null
  * @param status      状态（ON_SALE / FROZEN / DELISTED）
  * @param statusText  状态的中文（在售 / 已冻结 / 已下架）
@@ -26,15 +28,18 @@ import java.util.List;
  * @date 2026-10-11
  */
 public record ProductInfo(Long id, String name, String description, String image, List<String> images,
-                          BigDecimal price, Integer stock, Long categoryId, ProductStatus status, String statusText,
+                          BigDecimal price, Integer stock, Integer reservedStock, Integer availableStock,
+                          Long categoryId, ProductStatus status, String statusText,
                           LocalDateTime createTime, LocalDateTime finishTime) {
 
     /**
      * @param images 商品的全部图片地址，按展示顺序排列
      */
     public static ProductInfo from(Product product, List<String> images) {
+        int stock = product.getStock() == null ? 0 : product.getStock();
+        int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
         return new ProductInfo(product.getId(), product.getName(), product.getDescription(), product.getImage(),
-                images, product.getPrice(), product.getStock(), product.getCategoryId(),
+                images, product.getPrice(), stock, reserved, Math.max(0, stock - reserved), product.getCategoryId(),
                 product.getStatus(), product.getStatus().getDesc(),
                 product.getCreateTime(), product.getFinishTime());
     }
