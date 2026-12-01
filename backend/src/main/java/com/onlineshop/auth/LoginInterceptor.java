@@ -33,7 +33,11 @@ public class LoginInterceptor implements HandlerInterceptor {
         if (!(handler instanceof HandlerMethod method) || !requiresLogin(method)) {
             return true;
         }
-        HttpSession session = request.getSession(false);
+        requireSeller(request.getSession(false));
+        return true;
+    }
+
+    public void requireSeller(HttpSession session) {
         Long sellerId = SellerSession.currentSellerId(session);
         if (sellerId == null) {
             throw new BizException(401, "请先登录");
@@ -43,7 +47,6 @@ public class LoginInterceptor implements HandlerInterceptor {
             session.invalidate();
             throw new BizException(401, "登录已失效，请重新登录");
         }
-        return true;
     }
 
     private static boolean requiresLogin(HandlerMethod method) {

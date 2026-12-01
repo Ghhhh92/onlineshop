@@ -56,6 +56,10 @@ public class ProductImageService {
      * 保存上传的图片，返回访问地址，例如 /api/uploads/3f2a….png
      */
     public String store(MultipartFile file) {
+        return URL_PREFIX + store(file, directory);
+    }
+
+    static String store(MultipartFile file, Path targetDirectory) {
         if (file == null || file.isEmpty()) {
             throw new BizException("请选择要上传的图片");
         }
@@ -69,10 +73,11 @@ public class ProductImageService {
                 throw new BizException("只支持 JPG 或 PNG 格式的图片");
             }
             String filename = UUID.randomUUID().toString().replace("-", "") + extension;
-            Files.write(directory.resolve(filename), content);
-            return URL_PREFIX + filename;
+            Files.createDirectories(targetDirectory);
+            Files.write(targetDirectory.resolve(filename), content);
+            return filename;
         } catch (IOException e) {
-            throw new UncheckedIOException("保存商品图片失败", e);
+            throw new UncheckedIOException("保存上传图片失败", e);
         }
     }
 

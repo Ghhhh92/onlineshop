@@ -4,6 +4,7 @@ import com.onlineshop.auth.CustomerSession;
 import com.onlineshop.auth.RequireCustomerLogin;
 import com.onlineshop.common.Result;
 import com.onlineshop.dto.CreateOrderRequest;
+import com.onlineshop.dto.LogisticsInfo;
 import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
 import com.onlineshop.dto.PageResult;
@@ -11,6 +12,7 @@ import com.onlineshop.dto.PaymentConfirmRequest;
 import com.onlineshop.dto.PaymentInfo;
 import com.onlineshop.dto.PaymentRequest;
 import com.onlineshop.enums.OrderStatus;
+import com.onlineshop.service.OrderLogisticsService;
 import com.onlineshop.service.OrderService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -37,6 +39,7 @@ import java.util.List;
 public class CustomerOrderController {
 
     private final OrderService orderService;
+    private final OrderLogisticsService logisticsService;
 
     /**
      * 直接下单（不经购物车），下单后订单进入「客户下单」
@@ -70,6 +73,12 @@ public class CustomerOrderController {
     public Result<OrderDetail> detail(@PathVariable Long id, HttpSession session) {
         return Result.success(orderService.customerOrderDetail(
                 CustomerSession.currentCustomerId(session), id));
+    }
+
+    @RequireCustomerLogin
+    @GetMapping("/{id}/logistics")
+    public Result<LogisticsInfo> logistics(@PathVariable Long id, HttpSession session) {
+        return Result.success(logisticsService.customerLogistics(CustomerSession.currentCustomerId(session), id));
     }
 
     /**

@@ -2,14 +2,20 @@ package com.onlineshop.controller;
 
 import com.onlineshop.auth.RequireLogin;
 import com.onlineshop.common.Result;
+import com.onlineshop.dto.LogisticsInfo;
+import com.onlineshop.dto.LogisticsNodeRequest;
 import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.PageResult;
+import com.onlineshop.dto.ShipOrderRequest;
 import com.onlineshop.enums.OrderStatus;
+import com.onlineshop.service.OrderLogisticsService;
 import com.onlineshop.service.OrderService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SellerOrderController {
 
     private final OrderService orderService;
+    private final OrderLogisticsService logisticsService;
 
     /**
      * 订单列表，按下单时间倒序分页，可按状态筛选
@@ -66,8 +73,19 @@ public class SellerOrderController {
      * 开始发货：备货完成 → 开始发货，确认本单预占库存仍然有效
      */
     @PostMapping("/{id}/ship")
-    public Result<OrderDetail> ship(@PathVariable Long id) {
-        return Result.success(orderService.ship(id));
+    public Result<OrderDetail> ship(@PathVariable Long id, @Valid @RequestBody ShipOrderRequest request) {
+        return Result.success(orderService.ship(id, request));
+    }
+
+    @PostMapping("/{id}/logistics")
+    public Result<LogisticsInfo> appendLogistics(@PathVariable Long id,
+                                                @Valid @RequestBody LogisticsNodeRequest request) {
+        return Result.success(logisticsService.append(id, request));
+    }
+
+    @GetMapping("/{id}/logistics")
+    public Result<LogisticsInfo> logistics(@PathVariable Long id) {
+        return Result.success(logisticsService.sellerLogistics(id));
     }
 
     /**

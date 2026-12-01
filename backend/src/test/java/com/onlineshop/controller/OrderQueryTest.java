@@ -277,7 +277,11 @@ class OrderQueryTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/seller/order/" + orderId + "/prepare").session(seller))
                 .andExpect(status().isOk());
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller))
+        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"logisticsCompany":"顺丰","trackingNo":"SF123456"}
+                                """))
                 .andExpect(status().isOk());
     }
 

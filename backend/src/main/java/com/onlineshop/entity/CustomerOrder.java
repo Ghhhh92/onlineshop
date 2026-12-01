@@ -46,6 +46,9 @@ public class CustomerOrder {
     private String receiverPhone;
     private String receiverAddress;
 
+    private String logisticsCompany;
+    private String trackingNo;
+
     /** 下单时间 */
     private LocalDateTime createTime;
 
