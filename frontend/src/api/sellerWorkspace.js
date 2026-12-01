@@ -36,6 +36,14 @@ export const getSellerOrders = (params) => http.get('/seller/order/list', { para
 export const getSellerOrder = (id) => http.get(`/seller/order/${id}`);
 export const confirmOrder = (id) => http.post(`/seller/order/${id}/confirm`);
 export const prepareOrder = (id) => http.post(`/seller/order/${id}/prepare`);
-export const shipOrder = (id) => http.post(`/seller/order/${id}/ship`);
-export const completeOrder = (id) => http.post(`/seller/order/${id}/complete`);
+export const shipOrder = (id, data) => http.post(`/seller/order/${id}/ship`, data);
 export const cancelSellerOrder = (id) => http.post(`/seller/order/${id}/cancel`);
+
+// 挑战 C 物流
+export const getSellerLogistics = (id) => http.get(`/seller/order/${id}/logistics`);
+export const appendSellerLogistics = (id, data) => http.post(`/seller/order/${id}/logistics`, data);
+
+// 挑战 C 售后
+export const getSellerAfterSales = (params) => http.get('/seller/after-sale/list', { params });
+export const getSellerAfterSale = (id) => http.get(`/seller/after-sale/${id}`);
+export const finishAfterSale = (id, data) => http.post(`/seller/after-sale/${id}/result`, data);

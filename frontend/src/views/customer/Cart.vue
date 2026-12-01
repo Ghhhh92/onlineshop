@@ -61,20 +61,40 @@
           </div>
           <div class="cart-actions">
             <el-button :disabled="!selected.length" :loading="favLoading" @click="toFavorite">转收藏</el-button>
-            <el-button type="primary" :disabled="!selected.length" :loading="checkoutLoading" @click="checkout">去下单</el-button>
+            <el-button type="primary" :disabled="!selected.length" :loading="checkoutLoading" @click="openCheckout">去下单</el-button>
           </div>
         </div>
       </template>
     </div>
+
+    <el-dialog v-model="addressVisible" title="选择收货地址" width="min(520px, 94vw)">
+      <div v-loading="addressLoading">
+        <el-radio-group v-model="selectedAddressId" class="address-group">
+          <el-radio v-for="addr in addresses" :key="addr.id" :value="addr.id" border class="address-radio">
+            <div class="address-line">
+              <strong>{{ addr.receiverName }}</strong>
+              <span>{{ addr.phone }}</span>
+              <el-tag v-if="addr.isDefault" size="small" effect="light">默认</el-tag>
+            </div>
+            <div class="address-detail">{{ addr.region }} {{ addr.detail }}</div>
+          </el-radio>
+        </el-radio-group>
+        <el-button link type="primary" @click="goAddAddress">新增收货地址</el-button>
+      </div>
+      <template #footer>
+        <el-button @click="addressVisible = false">取消</el-button>
+        <el-button type="primary" :loading="checkoutLoading" @click="checkout">确认下单</el-button>
+      </template>
+    </el-dialog>
   </BuyerLayout>
 </template>
 
 <script setup>
 import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import BuyerLayout from '@/components/BuyerLayout.vue'
-import { getCart, updateCart, removeCart, cartToFavorite, cartCheckout } from '@/api/customer'
+import { getCart, updateCart, removeCart, cartToFavorite, cartCheckout, getAddresses } from '@/api/customer'
 
 const router = useRouter()
 const items = ref([])
@@ -82,6 +102,11 @@ const selected = ref([])
 const loading = ref(false)
 const favLoading = ref(false)
 const checkoutLoading = ref(false)
+
+const addressVisible = ref(false)
+const addresses = ref([])
+const selectedAddressId = ref(null)
+const addressLoading = ref(false)
 
 const selectedTotal = computed(() => {
   const sum = selected.value.reduce((acc, item) => acc + Number(item.price || 0) * (item.quantity || 0), 0)
@@ -138,14 +163,41 @@ async function toFavorite() {
   }
 }
 
-async function checkout() {
+async function openCheckout() {
   if (!selected.value.length) return
+  addressLoading.value = true
+  try {
+    addresses.value = (await getAddresses()) || []
+  } catch {
+    addresses.value = []
+  } finally {
+    addressLoading.value = false
+  }
+  if (!addresses.value.length) {
+    try {
+      await ElMessageBox.confirm('请先添加收货地址', '提示', { type: 'warning' })
+      router.push('/customer/address')
+    } catch {}
+    return
+  }
+  selectedAddressId.value = addresses.value.find((item) => item.isDefault)?.id || addresses.value[0].id
+  addressVisible.value = true
+}
+
+function goAddAddress() {
+  addressVisible.value = false
+  router.push('/customer/address')
+}
+
+async function checkout() {
+  if (!selected.value.length || !selectedAddressId.value) return
   checkoutLoading.value = true
   try {
-    const order = await cartCheckout(selected.value.map((item) => item.id))
+    const order = await cartCheckout(selected.value.map((item) => item.id), selectedAddressId.value)
+    addressVisible.value = false
     ElMessage.success(`下单成功，订单号：${order.orderNo}`)
     await load()
-    router.push('/customer/orders')
+    router.push(`/customer/checkout/${order.id}`)
   } catch {
   } finally {
     checkoutLoading.value = false
@@ -250,6 +302,32 @@ onMounted(load)
 .cart-actions {
   display: flex;
   gap: 10px;
+}
+
+.address-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.address-radio {
+  width: 100%;
+  margin-right: 0;
+  height: auto;
+  padding: 10px 12px;
+}
+
+.address-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.address-detail {
+  margin-top: 6px;
+  color: #61736e;
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {

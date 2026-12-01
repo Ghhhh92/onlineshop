@@ -60,14 +60,14 @@ export function cartToFavorite(cartItemIds) {
   return http.post('/customer/cart/to-favorite', { cartItemIds })
 }
 
-/** 购物车多选下单 */
-export function cartCheckout(cartItemIds) {
-  return http.post('/customer/cart/checkout', { cartItemIds })
+/** 购物车多选下单，可选收货地址 */
+export function cartCheckout(cartItemIds, addressId) {
+  return http.post('/customer/cart/checkout', { cartItemIds, addressId })
 }
 
-/** 直接下单（不经购物车） */
-export function createOrder(productId, quantity) {
-  return http.post('/customer/order', { productId, quantity })
+/** 直接下单（不经购物车），可选收货地址 */
+export function createOrder(productId, quantity, addressId) {
+  return http.post('/customer/order', { productId, quantity, addressId })
 }
 
 /** 我的订单（分页，可按状态筛选） */
@@ -83,4 +83,78 @@ export function getOrderDetail(id) {
 /** 客户取消订单（开始发货前） */
 export function cancelCustomerOrder(id) {
   return http.post(`/customer/order/${id}/cancel`)
+}
+
+/** 客户确认收货 */
+export function confirmReceipt(id) {
+  return http.post(`/customer/order/${id}/confirm-receipt`)
+}
+
+/** 客户查看订单物流与节点 */
+export function getOrderLogistics(id) {
+  return http.get(`/customer/order/${id}/logistics`)
+}
+
+/** 发起支付：PENDING -> UNPAID */
+export function startPayment(orderId, method) {
+  return http.post(`/customer/order/${orderId}/payment`, { method })
+}
+
+/** 模拟支付结果 */
+export function confirmPayment(orderId, paymentNo, success) {
+  return http.post(`/customer/order/${orderId}/payment/confirm`, { paymentNo, success })
+}
+
+/** 查询当前支付单 */
+export function getPayment(orderId) {
+  return http.get(`/customer/order/${orderId}/payment`)
+}
+
+/** 收货地址列表 */
+export function getAddresses() {
+  return http.get('/customer/address/list')
+}
+
+/** 新增收货地址 */
+export function addAddress(data) {
+  return http.post('/customer/address', data)
+}
+
+/** 编辑收货地址 */
+export function updateAddress(id, data) {
+  return http.put(`/customer/address/${id}`, data)
+}
+
+/** 删除收货地址 */
+export function deleteAddress(id) {
+  return http.delete(`/customer/address/${id}`)
+}
+
+/** 设为默认收货地址 */
+export function setDefaultAddress(id) {
+  return http.post(`/customer/address/${id}/default`)
+}
+
+/** 上传售后问题图片 */
+export function uploadAfterSaleImage(file) {
+  const form = new FormData()
+  form.append('file', file)
+  return http.post('/customer/after-sale/image', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
+
+/** 发起售后申请 */
+export function createAfterSale(data) {
+  return http.post('/customer/after-sale', data)
+}
+
+/** 我的售后列表 */
+export function getAfterSaleList(params) {
+  return http.get('/customer/after-sale/list', { params })
+}
+
+/** 我的售后详情 */
+export function getAfterSaleDetail(id) {
+  return http.get(`/customer/after-sale/${id}`)
 }

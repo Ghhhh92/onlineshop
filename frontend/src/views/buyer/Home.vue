@@ -59,7 +59,7 @@
               <el-tag :type="item.status === 'ON_SALE' ? 'success' : 'info'" effect="light" size="small">
                 {{ item.statusText || item.status }}
               </el-tag>
-              <span v-if="item.status === 'ON_SALE'" class="stock">库存 {{ item.stock }}</span>
+              <span v-if="item.status === 'ON_SALE'" class="stock">库存 {{ item.availableStock ?? item.stock }}</span>
             </div>
             <div class="meta-actions">
               <el-button size="small" :disabled="!buyable(item)" @click.stop="quickAddCart(item)">加入购物车</el-button>
@@ -139,7 +139,7 @@ function changePage(page) {
 }
 
 function buyable(item) {
-  return item.status === 'ON_SALE' && Number(item.stock || 0) > 0
+  return item.status === 'ON_SALE' && Number(item.availableStock ?? item.stock ?? 0) > 0
 }
 
 function goDetail(id) {

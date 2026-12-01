@@ -3,7 +3,13 @@ import { useSellerStore } from '@/stores/seller'
 import { useCustomerStore } from '@/stores/customer'
 
 const routes = [
-  ...['Products', 'Categories', 'Customers', 'Orders'].map(view => ({ path: `/seller/${view.toLowerCase()}`, name: `Seller${view}`, component: () => import(`../views/seller/${view}.vue`), meta: { requiresAuth: true } })),
+  // 卖家端动态路由：商品/类别/客户/订单
+  { path: '/seller/products', name: 'SellerProducts', component: () => import('../views/seller/Products.vue'), meta: { requiresAuth: true } },
+  { path: '/seller/categories', name: 'SellerCategories', component: () => import('../views/seller/Categories.vue'), meta: { requiresAuth: true } },
+  { path: '/seller/customers', name: 'SellerCustomers', component: () => import('../views/seller/Customers.vue'), meta: { requiresAuth: true } },
+  { path: '/seller/orders', name: 'SellerOrders', component: () => import('../views/seller/Orders.vue'), meta: { requiresAuth: true } },
+  { path: '/seller/after-sales', name: 'SellerAfterSales', component: () => import('../views/seller/AfterSales.vue'), meta: { requiresAuth: true } },
+
   // 买家端
   { path: '/', name: 'Home', component: () => import('@/views/buyer/Home.vue') },
   { path: '/product/:id', name: 'ProductDetail', component: () => import('@/views/buyer/ProductDetail.vue') },
@@ -30,6 +36,30 @@ const routes = [
     path: '/customer/cart',
     name: 'CustomerCart',
     component: () => import('@/views/customer/Cart.vue'),
+    meta: { requiresCustomer: true },
+  },
+  {
+    path: '/customer/address',
+    name: 'CustomerAddress',
+    component: () => import('@/views/customer/Address.vue'),
+    meta: { requiresCustomer: true },
+  },
+  {
+    path: '/customer/checkout/:orderId',
+    name: 'Cashier',
+    component: () => import('@/views/customer/Cashier.vue'),
+    meta: { requiresCustomer: true },
+  },
+  {
+    path: '/customer/after-sale',
+    name: 'CustomerAfterSales',
+    component: () => import('@/views/customer/AfterSales.vue'),
+    meta: { requiresCustomer: true },
+  },
+  {
+    path: '/customer/after-sale/apply/:orderItemId',
+    name: 'AfterSaleApply',
+    component: () => import('@/views/customer/AfterSaleApply.vue'),
     meta: { requiresCustomer: true },
   },
 
