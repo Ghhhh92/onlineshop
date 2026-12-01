@@ -69,6 +69,7 @@
 | TC-AS-02 | 待支付不可申请售后 | 400「当前订单状态不可申请售后」 | `aftersaleRequiresPaidOrder` |
 | TC-AS-03 | 售后退货回补库存 | 确认收货后库存 +N 回补 | `afterSaleReturnRestocks` |
 | TC-AS-04 | 售后退款对账 | 生成退款记录，金额 = 明细金额 | `afterSaleRefundWritesRefundRecord` |
+| TC-AS-05 | 明细 id 与可售后列表契约 | 明细带 id；发起售后后从 `afterSaleItems` 移除 | `orderDetailExposesItemIdForAfterSale`（随 PR #29 新增契约补齐） |
 
 ## 7. 状态机（7 态流转，高佳豪）
 
@@ -78,10 +79,10 @@
 
 ## 8. 待办与缺陷登记
 
-1. ~~后端接口测试~~ ✅ 已补：`OrderPaymentApiTest`（11 用例）、`AddressLogisticsAfterSaleApiTest`（11 用例），共 22 个 REST Assured 接口用例。
-2. ~~全量回归~~ ✅ `mvn clean test`：**296 用例全绿**，见执行记录。
+1. ~~后端接口测试~~ ✅ 已补：`OrderPaymentApiTest`（11 用例）、`AddressLogisticsAfterSaleApiTest`（11 用例），共 23 个 REST Assured 接口用例。
+2. ~~全量回归~~ ✅ `mvn clean test`：**297 用例全绿**，见执行记录。
 3. ~~前端 E2E~~ ✅ 已补：`frontend/tests/challenge-c-e2e.cjs`（真实后端无 mock，覆盖 下单 → 地址 → 支付失败重试 → 确认/备货/发货 → 物流 → 确认收货 → 售后申请 → 售后结果），已跑通。
-4. **跨分支依赖（合并前确认）**：前端分支携带后端 `OrderItemInfo` 增加 `id` 字段的改动，main 上还没有；只合前端会导致「申请售后」按钮不显示，需两者一起合并。
+4. ~~跨分支依赖~~ ✅ 已消除：前端分支携带的 `OrderItemInfo.id` 改动已随 PR #29 合入 main；并补充用例 `orderDetailExposesItemIdForAfterSale` 守护该契约。
 
 | 编号 | 现象 | 根因 | 状态 |
 | --- | --- | --- | --- |

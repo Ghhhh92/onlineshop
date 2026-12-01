@@ -245,6 +245,32 @@ class AddressLogisticsAfterSaleApiTest extends ChallengeCApiTest {
         assertThat(amount).isEqualByComparingTo("70.00");
     }
 
+    @Test
+    @DisplayName("US-52 订单详情的明细带 id，afterSaleItems 就是可售后明细 id（前端据此显示「申请售后」）")
+    void orderDetailExposesItemIdForAfterSale() {
+        String customer = registerCustomer("zhangsan", "13800000001");
+        String seller = loginSeller();
+        long productId = publishProduct(seller, "台灯", "35.00", 5);
+        addAddress(customer, "张三", true);
+        long orderId = placeOrder(customer, productId, 2, null);
+        payOrder(customer, orderId);
+
+        long itemId = jdbc.queryForObject(
+                "SELECT id FROM customer_order_item WHERE order_id = ?", Long.class, orderId);
+
+        given().cookie("JSESSIONID", customer).get("/customer/order/" + orderId)
+                .then().statusCode(200)
+                .body("data.items[0].id", equalTo((int) itemId))
+                .body("data.items[0].productId", equalTo((int) productId))
+                .body("data.afterSaleItems[0]", equalTo((int) itemId));
+
+        // 已发起售后后，该明细从 afterSaleItems 移除，前端不再显示「申请售后」
+        submitAfterSale(customer, itemId);
+        given().cookie("JSESSIONID", customer).get("/customer/order/" + orderId)
+                .then().statusCode(200)
+                .body("data.afterSaleItems.size()", equalTo(0));
+    }
+
     // ===== helper =====
 
     private long eligibleItemId(String customerSession, long orderId) {
