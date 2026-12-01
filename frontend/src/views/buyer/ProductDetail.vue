@@ -24,7 +24,7 @@
             </el-tag>
             <h2>{{ product.name }}</h2>
             <p class="price">￥{{ product.price }}</p>
-            <p v-if="available" class="stock">库存 {{ product.stock }} 件</p>
+            <p v-if="available" class="stock">库存 {{ product.availableStock ?? product.stock }} 件</p>
             <p v-else class="stock">该商品当前不可购买</p>
 
             <div class="buyer-actions">
@@ -86,7 +86,7 @@ const quantity = ref(1)
 const cartLoading = ref(false)
 const favoriteLoading = ref(false)
 
-const available = computed(() => product.value?.status === 'ON_SALE' && Number(product.value?.stock || 0) > 0)
+const available = computed(() => product.value?.status === 'ON_SALE' && Number(product.value?.availableStock ?? product.value?.stock ?? 0) > 0)
 
 onMounted(async () => {
   loading.value = true

@@ -11,6 +11,8 @@
           <router-link to="/customer/favorites">收藏</router-link>
           <router-link to="/customer/cart">购物车</router-link>
           <router-link to="/customer/orders">我的订单</router-link>
+          <router-link to="/customer/address">收货地址</router-link>
+          <router-link to="/customer/after-sale">售后</router-link>
         </template>
       </nav>
       <div class="buyer-account">
