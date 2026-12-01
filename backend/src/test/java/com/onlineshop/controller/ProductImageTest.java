@@ -261,7 +261,8 @@ class ProductImageTest {
 
     private List<Path> savedFiles() throws IOException {
         try (Stream<Path> files = Files.list(productImageService.directory())) {
-            return files.toList();
+            // 只数上传的图片文件；after-sale/ 这类子目录不算（挑战需求 C 新增）
+            return files.filter(Files::isRegularFile).toList();
         }
     }
 }
