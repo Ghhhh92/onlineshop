@@ -9,12 +9,12 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 
 /**
- * 订单状态机（挑战需求 B）。
+ * 订单状态机（挑战需求 C）。
  * 集中管理订单状态流转规则，任何状态变更都必须经过本组件校验，禁止绕过状态机直接 setStatus / update。
  * <p>
- * 合法流转（课程原文五状态 + 已取消）：
- *   客户下单 → 商家确认 → 备货完成 → 开始发货 → 交易完成
- *   客户下单 / 商家确认 / 备货完成 → 已取消（客户、商家都可以取消，客户截止到开始发货之前）
+ * 合法流转（七个流转状态 + 已取消）：
+ *   客户下单 → 待支付 → 已支付 → 商家确认 → 备货完成 → 开始发货 → 交易完成
+ *   客户下单 / 待支付 / 已支付 / 商家确认 / 备货完成 → 已取消（客户、商家都可以取消，客户截止到开始发货之前）
  *   开始发货 → 已取消（只有商家可以）
  *   交易完成、已取消：终态，不可再流转
  *
@@ -42,8 +42,18 @@ public class OrderStateMachine {
         order.setUpdateTime(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
     }
 
+    /** 发起支付：客户下单 → 待支付。 */
+    public void pay(CustomerOrder order) {
+        transit(order, OrderStatus.UNPAID);
+    }
+
+    /** 支付成功：待支付 → 已支付。 */
+    public void paid(CustomerOrder order) {
+        transit(order, OrderStatus.PAID);
+    }
+
     /**
-     * 商家确认：客户下单 → 商家确认
+     * 商家确认：已支付 → 商家确认
      */
     public void confirm(CustomerOrder order) {
         transit(order, OrderStatus.CONFIRMED);
