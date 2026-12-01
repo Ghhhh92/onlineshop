@@ -7,6 +7,7 @@ import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
 import com.onlineshop.dto.PageResult;
 import com.onlineshop.entity.Customer;
+import com.onlineshop.entity.CustomerAddress;
 import com.onlineshop.entity.CustomerOrder;
 import com.onlineshop.entity.CustomerOrderItem;
 import com.onlineshop.entity.OrderPayment;
@@ -64,6 +65,7 @@ public class OrderService {
     private final CustomerOrderMapper orderMapper;
     private final CustomerOrderItemMapper itemMapper;
     private final CustomerMapper customerMapper;
+    private final CustomerAddressService addresses;
     private final ProductMapper productMapper;
     private final OrderPaymentMapper paymentMapper;
     private final OrderRefundMapper refundMapper;
@@ -86,7 +88,8 @@ public class OrderService {
      * @param lines      商品与数量，同商品重复出现时合并
      */
     @Transactional
-    public OrderDetail place(Long customerId, List<OrderLine> lines) {
+    public OrderDetail place(Long customerId, List<OrderLine> lines, Long addressId) {
+        CustomerAddress address = addresses.forOrder(customerId, addressId);
         List<CustomerOrderItem> items = buildItems(lines);
         BigDecimal total = items.stream()
                 .map(item -> item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
@@ -99,6 +102,9 @@ public class OrderService {
         order.setCustomerId(customerId);
         order.setStatus(OrderStatus.PENDING);
         order.setTotalAmount(total);
+        order.setReceiverName(address.getReceiverName());
+        order.setReceiverPhone(address.getPhone());
+        order.setReceiverAddress(address.getRegion() + " " + address.getDetail());
         order.setCreateTime(now);
         order.setUpdateTime(now);
         orderMapper.insert(order);

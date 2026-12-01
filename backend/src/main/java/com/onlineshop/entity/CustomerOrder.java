@@ -42,6 +42,10 @@ public class CustomerOrder {
     /** 支付成功时间，未支付时为空 */
     private LocalDateTime payTime;
 
+    private String receiverName;
+    private String receiverPhone;
+    private String receiverAddress;
+
     /** 下单时间 */
     private LocalDateTime createTime;
 

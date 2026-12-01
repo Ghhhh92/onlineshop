@@ -46,7 +46,7 @@ public class CustomerOrderController {
     public Result<OrderDetail> place(@Valid @RequestBody CreateOrderRequest request, HttpSession session) {
         Long customerId = CustomerSession.currentCustomerId(session);
         return Result.success(orderService.place(customerId,
-                List.of(new OrderLine(request.getProductId(), request.getQuantity()))));
+                List.of(new OrderLine(request.getProductId(), request.getQuantity())), request.getAddressId()));
     }
 
     /**

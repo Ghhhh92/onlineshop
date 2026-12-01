@@ -172,12 +172,12 @@ public class CustomerShoppingService {
      * 购物车多选下单：与删除已结算条目共用一个事务；订单生成失败时购物车不变。
      */
     @Transactional
-    public OrderDetail checkout(Long customerId, List<Long> cartItemIds) {
+    public OrderDetail checkout(Long customerId, List<Long> cartItemIds, Long addressId) {
         lockCustomer(customerId);
         List<CustomerCart> selected = selectedItems(customerId, cartItemIds);
         OrderDetail order = orders.place(customerId, selected.stream()
                 .map(cart -> new OrderLine(cart.getProductId(), cart.getQuantity()))
-                .toList());
+                .toList(), addressId);
         deleteSelected(customerId, selected);
         return order;
     }

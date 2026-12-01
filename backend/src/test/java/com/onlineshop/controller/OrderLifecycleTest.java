@@ -23,8 +23,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -74,11 +76,67 @@ class OrderLifecycleTest {
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
 
+        mockMvc.perform(post("/api/customer/address").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"张三","phone":"13800000001","region":"浙江杭州","detail":"校门"}
+                                """))
+                .andExpect(status().isOk());
+
         seller = (MockHttpSession) mockMvc.perform(post("/api/seller/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"admin\",\"password\":\"123456\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
+    }
+
+    @Test
+    void defaultAddressAndOrderSnapshot() throws Exception {
+        Product product = product("台灯", "35.00", 5);
+        String orderRequest = """
+                {"productId":%d,"quantity":1}
+                """.formatted(product.getId());
+        long firstId = jdbcTemplate.queryForObject("SELECT id FROM customer_address", Long.class);
+
+        mockMvc.perform(post("/api/customer/address").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"李四","phone":"13800000002","region":"浙江杭州",
+                                 "detail":"宿舍","isDefault":true}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.isDefault").value(true));
+        mockMvc.perform(get("/api/customer/address/list").session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].receiverName").value("李四"))
+                .andExpect(jsonPath("$.data[1].isDefault").value(false));
+
+        JsonNode order = objectMapper.readTree(mockMvc.perform(post("/api/customer/order").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderRequest))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receiverAddress").value("浙江杭州 宿舍"))
+                .andReturn().getResponse().getContentAsString()).path("data");
+
+        long newDefaultId = jdbcTemplate.queryForObject(
+                "SELECT id FROM customer_address WHERE is_default = TRUE", Long.class);
+        mockMvc.perform(put("/api/customer/address/" + newDefaultId).session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"李四","phone":"13800000002","region":"浙江杭州","detail":"教学楼"}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer/order/" + order.path("id").asLong()).session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.receiverAddress").value("浙江杭州 宿舍"));
+
+        mockMvc.perform(delete("/api/customer/address/" + newDefaultId).session(customer))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer/address/list").session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(firstId))
+                .andExpect(jsonPath("$.data[0].isDefault").value(true));
+        mockMvc.perform(delete("/api/customer/address/" + firstId).session(customer))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/customer/order").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderRequest))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("请先添加收货地址"));
     }
 
     @Test

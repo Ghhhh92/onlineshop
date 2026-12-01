@@ -32,6 +32,7 @@ public record OrderDetail(Long id, String orderNo, OrderStatus status, String st
                           BigDecimal totalAmount, LocalDateTime createTime,
                           PaymentMethod payMethod, LocalDateTime payTime,
                           String customerUsername, String customerPhone,
+                          String receiverName, String receiverPhone, String receiverAddress,
                           List<OrderItemInfo> items) {
 
     /**
@@ -50,6 +51,7 @@ public record OrderDetail(Long id, String orderNo, OrderStatus status, String st
                 order.getStatus().getDesc(), order.getTotalAmount(), order.getCreateTime(),
                 order.getPayMethod(), order.getPayTime(),
                 customerUsername, customerPhone,
+                order.getReceiverName(), order.getReceiverPhone(), order.getReceiverAddress(),
                 items.stream().map(OrderItemInfo::of).toList());
     }
 }
