@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -23,8 +24,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -74,11 +78,67 @@ class OrderLifecycleTest {
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
 
+        mockMvc.perform(post("/api/customer/address").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"张三","phone":"13800000001","region":"浙江杭州","detail":"校门"}
+                                """))
+                .andExpect(status().isOk());
+
         seller = (MockHttpSession) mockMvc.perform(post("/api/seller/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"admin\",\"password\":\"123456\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
+    }
+
+    @Test
+    void defaultAddressAndOrderSnapshot() throws Exception {
+        Product product = product("台灯", "35.00", 5);
+        String orderRequest = """
+                {"productId":%d,"quantity":1}
+                """.formatted(product.getId());
+        long firstId = jdbcTemplate.queryForObject("SELECT id FROM customer_address", Long.class);
+
+        mockMvc.perform(post("/api/customer/address").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"李四","phone":"13800000002","region":"浙江杭州",
+                                 "detail":"宿舍","isDefault":true}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.isDefault").value(true));
+        mockMvc.perform(get("/api/customer/address/list").session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].receiverName").value("李四"))
+                .andExpect(jsonPath("$.data[1].isDefault").value(false));
+
+        JsonNode order = objectMapper.readTree(mockMvc.perform(post("/api/customer/order").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderRequest))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receiverAddress").value("浙江杭州 宿舍"))
+                .andReturn().getResponse().getContentAsString()).path("data");
+
+        long newDefaultId = jdbcTemplate.queryForObject(
+                "SELECT id FROM customer_address WHERE is_default = TRUE", Long.class);
+        mockMvc.perform(put("/api/customer/address/" + newDefaultId).session(customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"李四","phone":"13800000002","region":"浙江杭州","detail":"教学楼"}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer/order/" + order.path("id").asLong()).session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.receiverAddress").value("浙江杭州 宿舍"));
+
+        mockMvc.perform(delete("/api/customer/address/" + newDefaultId).session(customer))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer/address/list").session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(firstId))
+                .andExpect(jsonPath("$.data[0].isDefault").value(true));
+        mockMvc.perform(delete("/api/customer/address/" + firstId).session(customer))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/customer/order").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderRequest))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("请先添加收货地址"));
     }
 
     @Test
@@ -141,7 +201,11 @@ class OrderLifecycleTest {
         mockMvc.perform(post("/api/seller/order/" + orderId + "/prepare").session(seller))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PREPARED"));
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller))
+        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"logisticsCompany":"顺丰","trackingNo":"SF123456"}
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SHIPPED"));
         assertThat(productMapper.selectById(product.getId()).getStock()).isEqualTo(5);
@@ -351,6 +415,136 @@ class OrderLifecycleTest {
         assertThat(productMapper.selectById(product.getId()).getReservedStock()).isZero();
     }
 
+    @Test
+    void shipmentRequiresTrackingAndShowsLogisticsChronologically() throws Exception {
+        long orderId = placeAndPay(product("物流测试", "35.00", 3), 1);
+        String customerLogistics = "/api/customer/order/" + orderId + "/logistics";
+        String sellerLogistics = "/api/seller/order/" + orderId + "/logistics";
+        mockMvc.perform(get(customerLogistics).session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.nodes").isEmpty());
+        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller))
+                .andExpect(status().isBadRequest());
+        advanceToShipped(orderId);
+
+        for (String time : java.util.List.of("2026-12-02 10:00:00", "2026-12-02 09:00:00")) {
+            mockMvc.perform(post(sellerLogistics).session(seller).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"status":"运输中","description":"离开转运站","time":"%s"}
+                                    """.formatted(time)))
+                    .andExpect(status().isOk());
+        }
+        mockMvc.perform(get(customerLogistics).session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logisticsCompany").value("顺丰"))
+                .andExpect(jsonPath("$.data.trackingNo").value("SF123456"))
+                .andExpect(jsonPath("$.data.nodes[0].time").value("2026-12-02 09:00:00"))
+                .andExpect(jsonPath("$.data.nodes[1].time").value("2026-12-02 10:00:00"));
+    }
+
+    @Test
+    void completedReturnRestocksSoldOutProductOnce() throws Exception {
+        Product product = product("退货测试", "35.00", 1);
+        long orderId = placeAndPay(product, 1);
+        advanceToShipped(orderId);
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/confirm-receipt").session(customer))
+                .andExpect(status().isOk());
+        assertThat(productMapper.selectById(product.getId()).getStatus()).isEqualTo(ProductStatus.SALES_OUT);
+
+        long itemId = itemId(orderId);
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+        JsonNode image = data(mockMvc.perform(multipart("/api/customer/after-sale/image").file(
+                        new MockMultipartFile("file", "issue.png", "image/png", png)).session(customer))
+                .andExpect(status().isOk()).andReturn());
+        String url = image.path("url").asText();
+        mockMvc.perform(get(url).session(customer)).andExpect(status().isOk());
+        mockMvc.perform(get(url).session(seller)).andExpect(status().isOk());
+        mockMvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(url.replace("/api/after-sale/image/", "/api/uploads/after-sale/")))
+                .andExpect(status().isNotFound());
+        long id = submitAfterSale(itemId, "[\"%s\"]".formatted(image.path("url").asText()));
+        mockMvc.perform(get("/api/customer/after-sale/" + id).session(customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.images[0]").value(image.path("url").asText()));
+        mockMvc.perform(get("/api/customer/order/" + orderId).session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.afterSaleItems").isEmpty());
+
+        String result = "/api/seller/after-sale/" + id + "/result";
+        String body = """
+                {"resultType":"RETURN","remark":"已收到退货","returnTrackingNo":"RET001"}
+                """;
+        mockMvc.perform(post(result).session(seller).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("FINISHED"));
+        mockMvc.perform(post(result).session(seller).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        Product restocked = productMapper.selectById(product.getId());
+        assertThat(restocked.getStock()).isEqualTo(1);
+        assertThat(restocked.getReservedStock()).isZero();
+        assertThat(restocked.getStatus()).isEqualTo(ProductStatus.ON_SALE);
+    }
+
+    @Test
+    void beforeReceiptReturnReleasesReservationWithoutCreditOrLaterDeduction() throws Exception {
+        Product product = product("预占退货测试", "35.00", 1);
+        long orderId = placeAndPay(product, 1);
+        advanceToShipped(orderId);
+        long id = submitAfterSale(itemId(orderId), "[]");
+        mockMvc.perform(post("/api/seller/after-sale/" + id + "/result").session(seller)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"resultType":"RETURN"}
+                                """))
+                .andExpect(status().isOk());
+        assertThat(productMapper.selectById(product.getId()).getReservedStock()).isZero();
+        long otherOrder = place(product, 1);
+
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/confirm-receipt").session(customer))
+                .andExpect(status().isOk());
+        Product available = productMapper.selectById(product.getId());
+        assertThat(available.getStock()).isEqualTo(1);
+        assertThat(available.getReservedStock()).isEqualTo(1);
+        assertThat(otherOrder).isNotEqualTo(orderId);
+    }
+
+    @Test
+    void afterSaleRefundAndCancellationReconcileToOrderTotal() throws Exception {
+        long orderId = placeAndPay(product("退款对账测试", "35.00", 3), 2);
+        long itemId = itemId(orderId);
+        mockMvc.perform(get("/api/customer/order/" + orderId).session(customer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.afterSaleItems[0]").value(itemId));
+        long id = submitAfterSale(itemId, "[]");
+        String result = "/api/seller/after-sale/" + id + "/result";
+        mockMvc.perform(post(result).session(seller).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"resultType":"REFUND","refundAmount":70.01}
+                        """))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(result).session(seller).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"resultType":"REFUND","refundAmount":20}
+                        """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.refundAmount").value(20));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM order_refund WHERE after_sale_id = ?",
+                BigDecimal.class, id)).isEqualByComparingTo("20.00");
+        mockMvc.perform(post("/api/customer/order/" + orderId + "/cancel").session(customer))
+                .andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForObject("SELECT SUM(amount) FROM order_refund WHERE order_id = ?",
+                BigDecimal.class, orderId)).isEqualByComparingTo("70.00");
+    }
+
+    private long itemId(long orderId) {
+        return jdbcTemplate.queryForObject("SELECT id FROM customer_order_item WHERE order_id = ?", Long.class, orderId);
+    }
+
+    private long submitAfterSale(long itemId, String images) throws Exception {
+        return data(mockMvc.perform(post("/api/customer/after-sale").session(customer)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"orderItemId":%d,"title":"商品有问题","description":"说明","images":%s}
+                                """.formatted(itemId, images)))
+                .andExpect(status().isOk()).andReturn()).path("id").asLong();
+    }
+
+    private JsonNode data(MvcResult response) throws Exception {
+        return objectMapper.readTree(response.getResponse().getContentAsString()).path("data");
+    }
+
     // ===== 辅助方法 =====
 
     private long place(Product product, int quantity) throws Exception {
@@ -392,7 +586,11 @@ class OrderLifecycleTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/seller/order/" + orderId + "/prepare").session(seller))
                 .andExpect(status().isOk());
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller))
+        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"logisticsCompany":"顺丰","trackingNo":"SF123456"}
+                                """))
                 .andExpect(status().isOk());
     }
 

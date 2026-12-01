@@ -31,7 +31,11 @@ public class CustomerLoginInterceptor implements HandlerInterceptor {
         if (!(handler instanceof HandlerMethod method) || !requiresCustomerLogin(method)) {
             return true;
         }
-        HttpSession session = request.getSession(false);
+        requireCustomer(request.getSession(false));
+        return true;
+    }
+
+    public void requireCustomer(HttpSession session) {
         Long customerId = CustomerSession.currentCustomerId(session);
         if (customerId == null) {
             throw new BizException(401, "请先登录");
@@ -40,7 +44,6 @@ public class CustomerLoginInterceptor implements HandlerInterceptor {
             CustomerSession.logout(session);
             throw new BizException(401, "登录已失效，请重新登录");
         }
-        return true;
     }
 
     private static boolean requiresCustomerLogin(HandlerMethod method) {

@@ -222,13 +222,20 @@ class OrderQueryTest {
     // ===== 辅助方法 =====
 
     private MockHttpSession register(String username) throws Exception {
-        return (MockHttpSession) mockMvc.perform(post("/api/customer/register")
+        MockHttpSession session = (MockHttpSession) mockMvc.perform(post("/api/customer/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"" + username + "\",\"password\":\"abc12345\","
                                 + "\"phone\":\"1380000000" + (username.length() % 10) + "\","
                                 + "\"defaultLocation\":\"食堂\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
+        mockMvc.perform(post("/api/customer/address").session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"receiverName":"张三","phone":"13800000001","region":"浙江杭州","detail":"校门"}
+                                """))
+                .andExpect(status().isOk());
+        return session;
     }
 
     private JsonNode place(MockHttpSession session, Product product, int quantity) throws Exception {
@@ -270,7 +277,11 @@ class OrderQueryTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/seller/order/" + orderId + "/prepare").session(seller))
                 .andExpect(status().isOk());
-        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller))
+        mockMvc.perform(post("/api/seller/order/" + orderId + "/ship").session(seller)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"logisticsCompany":"顺丰","trackingNo":"SF123456"}
+                                """))
                 .andExpect(status().isOk());
     }
 

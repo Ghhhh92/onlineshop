@@ -30,6 +30,10 @@ class CustomerShoppingTest {
     @BeforeEach void setup() {
         owner = customer(); other = customer();
         session = session(owner); stranger = session(other);
+        jdbc.update("""
+                INSERT INTO customer_address(customer_id, receiver_name, phone, region, detail, is_default, create_time, update_time)
+                VALUES (?, '张三', '13800000000', '浙江杭州', '校门', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, owner);
         String name = "shopping-" + UUID.randomUUID();
         jdbc.update("INSERT INTO product(name, price, stock, status, create_time) VALUES (?, 12.50, 10, 'ON_SALE', CURRENT_TIMESTAMP)", name);
         product = jdbc.queryForObject("SELECT id FROM product WHERE name = ?", Long.class, name);
@@ -48,6 +52,7 @@ class CustomerShoppingTest {
             jdbc.update("DELETE FROM customer_favorite WHERE customer_id = ?",id);
             jdbc.update("DELETE FROM customer_order_item WHERE order_id IN (SELECT id FROM customer_order WHERE customer_id = ?)",id);
             jdbc.update("DELETE FROM customer_order WHERE customer_id = ?",id);
+            jdbc.update("DELETE FROM customer_address WHERE customer_id = ?",id);
             jdbc.update("DELETE FROM customer WHERE id = ?",id);
         }
         jdbc.update("DELETE FROM product WHERE id = ?",product);
@@ -194,7 +199,7 @@ class CustomerShoppingTest {
     @Test void checkoutMultipleProductsUsesCurrentPrices() {
         shopping.addCart(owner,product,2); shopping.addCart(owner,secondProduct(),3);
         jdbc.update("UPDATE product SET price=15 WHERE id=?",product);
-        var result=shopping.checkout(owner,shopping.cart(owner).stream().map(i -> i.id()).toList());
+        var result=shopping.checkout(owner,shopping.cart(owner).stream().map(i -> i.id()).toList(), null);
         assertThat(result.items()).hasSize(2); assertThat(result.totalAmount()).isEqualByComparingTo("45.00");
         assertThat(shopping.cart(owner)).isEmpty();
     }
@@ -264,7 +269,7 @@ class CustomerShoppingTest {
         RejectDelete.blockedId=last;
         jdbc.execute("CREATE TRIGGER shopping_reject_delete BEFORE DELETE ON customer_cart FOR EACH ROW CALL 'com.onlineshop.controller.CustomerShoppingTest$RejectDelete'");
         try {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> shopping.checkout(owner,List.of(first,last))).isInstanceOf(RuntimeException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> shopping.checkout(owner,List.of(first,last), null)).isInstanceOf(RuntimeException.class);
             assertThat(orderCount()).isZero(); assertThat(shopping.cart(owner)).hasSize(2);
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> shopping.toFavorite(owner,List.of(first,last))).isInstanceOf(RuntimeException.class);
             assertThat(shopping.favorites(owner,1,10).total()).isZero(); assertThat(shopping.cart(owner)).hasSize(2);
@@ -277,7 +282,7 @@ class CustomerShoppingTest {
             List<Future<Boolean>> jobs=new ArrayList<>();
             for(int i=0;i<2;i++) jobs.add(pool.submit(() -> {
                 gate.await();
-                try { shopping.checkout(owner,List.of(id)); return true; }
+                try { shopping.checkout(owner,List.of(id), null); return true; }
                 catch(com.onlineshop.common.BizException ex) { return false; }
             }));
             gate.countDown(); int succeeded=0;

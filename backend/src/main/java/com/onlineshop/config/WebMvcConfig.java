@@ -34,7 +34,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         // /api/uploads/xxx.png 对应图片目录里的 xxx.png，买家浏览商品不需要登录
         String location = productImageService.directory().toUri().toString();
-        registry.addResourceHandler(ProductImageService.URL_PREFIX + "**")
+        registry.addResourceHandler(ProductImageService.URL_PREFIX + "{filename}")
                 .addResourceLocations(location.endsWith("/") ? location : location + "/");
     }
 }

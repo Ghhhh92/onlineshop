@@ -6,7 +6,10 @@ import com.onlineshop.common.Pages;
 import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
 import com.onlineshop.dto.PageResult;
+import com.onlineshop.dto.ShipOrderRequest;
+import com.onlineshop.entity.AfterSale;
 import com.onlineshop.entity.Customer;
+import com.onlineshop.entity.CustomerAddress;
 import com.onlineshop.entity.CustomerOrder;
 import com.onlineshop.entity.CustomerOrderItem;
 import com.onlineshop.entity.OrderPayment;
@@ -17,6 +20,7 @@ import com.onlineshop.enums.PaymentMethod;
 import com.onlineshop.enums.PaymentStatus;
 import com.onlineshop.enums.ProductStatus;
 import com.onlineshop.enums.RefundStatus;
+import com.onlineshop.mapper.AfterSaleMapper;
 import com.onlineshop.mapper.CustomerMapper;
 import com.onlineshop.mapper.CustomerOrderItemMapper;
 import com.onlineshop.mapper.CustomerOrderMapper;
@@ -40,6 +44,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -64,9 +69,11 @@ public class OrderService {
     private final CustomerOrderMapper orderMapper;
     private final CustomerOrderItemMapper itemMapper;
     private final CustomerMapper customerMapper;
+    private final CustomerAddressService addresses;
     private final ProductMapper productMapper;
     private final OrderPaymentMapper paymentMapper;
     private final OrderRefundMapper refundMapper;
+    private final AfterSaleMapper afterSaleMapper;
     private final OrderStateMachine orderStateMachine;
     private final ProductStateMachine productStateMachine;
 
@@ -86,7 +93,8 @@ public class OrderService {
      * @param lines      商品与数量，同商品重复出现时合并
      */
     @Transactional
-    public OrderDetail place(Long customerId, List<OrderLine> lines) {
+    public OrderDetail place(Long customerId, List<OrderLine> lines, Long addressId) {
+        CustomerAddress address = addresses.forOrder(customerId, addressId);
         List<CustomerOrderItem> items = buildItems(lines);
         BigDecimal total = items.stream()
                 .map(item -> item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
@@ -99,6 +107,9 @@ public class OrderService {
         order.setCustomerId(customerId);
         order.setStatus(OrderStatus.PENDING);
         order.setTotalAmount(total);
+        order.setReceiverName(address.getReceiverName());
+        order.setReceiverPhone(address.getPhone());
+        order.setReceiverAddress(address.getRegion() + " " + address.getDetail());
         order.setCreateTime(now);
         order.setUpdateTime(now);
         orderMapper.insert(order);
@@ -267,12 +278,12 @@ public class OrderService {
      * 下单时已经预占库存，这里只确认本单的预占量仍然有效（未被释放）。
      */
     @Transactional
-    public OrderDetail ship(Long orderId) {
+    public OrderDetail ship(Long orderId, ShipOrderRequest request) {
         CustomerOrder order = getForUpdate(orderId);
         if (order.getStatus() != OrderStatus.PREPARED) {
             throw new BizException("只有备货完成的订单可以发货");
         }
-        List<CustomerOrderItem> items = itemMapper.selectByOrderId(orderId);
+        List<CustomerOrderItem> items = reservedItems(orderId);
         for (CustomerOrderItem item : items) {
             Product product = productMapper.selectById(item.getProductId());
             if (product == null) {
@@ -283,6 +294,8 @@ public class OrderService {
                 throw new BizException("商品「" + item.getProductName() + "」库存不足，无法发货");
             }
         }
+        order.setLogisticsCompany(request.logisticsCompany().trim());
+        order.setTrackingNo(request.trackingNo().trim());
         orderStateMachine.ship(order);
         orderMapper.updateById(order);
         return detailOf(order);
@@ -299,7 +312,7 @@ public class OrderService {
         if (order.getStatus() != OrderStatus.SHIPPED) {
             throw new BizException("只有开始发货的订单可以确认收货");
         }
-        List<CustomerOrderItem> items = itemMapper.selectByOrderId(orderId);
+        List<CustomerOrderItem> items = reservedItems(orderId);
         for (CustomerOrderItem item : items) {
             if (!productMapper.completeReservation(item.getProductId(), item.getQuantity())) {
                 throw new BizException("商品「" + item.getProductName() + "」库存不足，无法完成交易");
@@ -399,9 +412,9 @@ public class OrderService {
             throw new BizException(404, "订单不存在");
         }
         Customer customer = customerMapper.selectById(order.getCustomerId());
-        return OrderDetail.of(order, itemMapper.selectByOrderId(order.getId()),
-                customer == null ? null : customer.getUsername(),
-                customer == null ? null : customer.getPhone());
+        List<CustomerOrderItem> items = itemMapper.selectByOrderId(orderId);
+        return OrderDetail.of(order, items, customer == null ? null : customer.getUsername(),
+                customer == null ? null : customer.getPhone(), eligibleAfterSaleItems(order, items, activeAfterSaleItems(order)));
     }
 
     // ===== 内部方法 =====
@@ -423,7 +436,13 @@ public class OrderService {
         orderStateMachine.cancel(order, byCustomer);
         releaseReservations(order);
         if (paid) {
-            refund(order, null);
+            BigDecimal refunded = refundMapper.selectByOrderId(order.getId()).stream()
+                    .filter(refund -> refund.getStatus() == RefundStatus.SUCCESS)
+                    .map(OrderRefund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal balance = order.getTotalAmount().subtract(refunded);
+            if (balance.signum() > 0) {
+                refund(order, null, balance);
+            }
         }
         orderMapper.updateById(order);
     }
@@ -440,26 +459,31 @@ public class OrderService {
      * 释放订单明细占用的预占库存
      */
     private void releaseReservations(CustomerOrder order) {
-        for (CustomerOrderItem item : itemMapper.selectByOrderId(order.getId())) {
+        for (CustomerOrderItem item : reservedItems(order.getId())) {
             productMapper.releaseReservation(item.getProductId(), item.getQuantity());
         }
+    }
+
+    private List<CustomerOrderItem> reservedItems(Long orderId) {
+        Set<Long> returned = Set.copyOf(afterSaleMapper.returnedItems(orderId));
+        return itemMapper.selectByOrderId(orderId).stream()
+                .filter(item -> !returned.contains(item.getId())).toList();
     }
 
     /**
      * 写一条退款记录，用于对账；本迭代按沙箱方式直接记为成功
      */
-    private OrderRefund refund(CustomerOrder order, Long afterSaleId) {
+    void refund(CustomerOrder order, Long afterSaleId, BigDecimal amount) {
         LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
         OrderRefund refund = new OrderRefund();
         refund.setRefundNo(nextNo("R", now));
         refund.setOrderId(order.getId());
         refund.setAfterSaleId(afterSaleId);
-        refund.setAmount(order.getTotalAmount());
+        refund.setAmount(amount);
         refund.setStatus(RefundStatus.SUCCESS);
         refund.setRefundTime(now);
         refund.setCreateTime(now);
         refundMapper.insert(refund);
-        return refund;
     }
 
     private CustomerOrder getForUpdate(Long orderId) {
@@ -471,7 +495,23 @@ public class OrderService {
     }
 
     private OrderDetail detailOf(CustomerOrder order) {
-        return OrderDetail.of(order, itemMapper.selectByOrderId(order.getId()));
+        List<CustomerOrderItem> items = itemMapper.selectByOrderId(order.getId());
+        return OrderDetail.of(order, items, null, null, eligibleAfterSaleItems(order, items, activeAfterSaleItems(order)));
+    }
+
+    private Set<Long> activeAfterSaleItems(CustomerOrder order) {
+        if (!AfterSaleService.canApply(order.getStatus())) {
+            return Set.of();
+        }
+        return afterSaleMapper.activeForOrders(List.of(order.getId())).stream()
+                .map(AfterSale::getOrderItemId).collect(Collectors.toSet());
+    }
+
+    private List<Long> eligibleAfterSaleItems(CustomerOrder order, List<CustomerOrderItem> items, Set<Long> activeItems) {
+        if (!AfterSaleService.canApply(order.getStatus())) {
+            return List.of();
+        }
+        return items.stream().map(CustomerOrderItem::getId).filter(id -> !activeItems.contains(id)).toList();
     }
 
     /**
@@ -484,12 +524,14 @@ public class OrderService {
                 .collect(Collectors.groupingBy(CustomerOrderItem::getOrderId, LinkedHashMap::new,
                         Collectors.toCollection(ArrayList::new)));
         Map<Long, Customer> customers = withCustomer ? customersOf(result.getRecords()) : Map.of();
+        Set<Long> activeItems = orderIds.isEmpty() ? Set.of() : afterSaleMapper.activeForOrders(orderIds).stream()
+                .map(AfterSale::getOrderItemId).collect(Collectors.toSet());
         List<OrderDetail> details = result.getRecords().stream()
                 .map(order -> {
                     Customer customer = customers.get(order.getCustomerId());
-                    return OrderDetail.of(order, itemsByOrder.getOrDefault(order.getId(), List.of()),
-                            customer == null ? null : customer.getUsername(),
-                            customer == null ? null : customer.getPhone());
+                    List<CustomerOrderItem> items = itemsByOrder.getOrDefault(order.getId(), List.of());
+                    return OrderDetail.of(order, items, customer == null ? null : customer.getUsername(),
+                            customer == null ? null : customer.getPhone(), eligibleAfterSaleItems(order, items, activeItems));
                 })
                 .toList();
         return new PageResult<>(details, result.getTotal());

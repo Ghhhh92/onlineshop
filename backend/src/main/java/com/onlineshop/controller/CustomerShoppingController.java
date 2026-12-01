@@ -4,6 +4,7 @@ import com.onlineshop.auth.CustomerSession;
 import com.onlineshop.auth.RequireCustomerLogin;
 import com.onlineshop.common.Result;
 import com.onlineshop.dto.AddCartRequest;
+import com.onlineshop.dto.CartCheckoutRequest;
 import com.onlineshop.dto.CartSelectionRequest;
 import com.onlineshop.dto.FavoriteRequest;
 import com.onlineshop.dto.OrderDetail;
@@ -75,8 +76,9 @@ public class CustomerShoppingController {
     }
 
     @PostMapping("/cart/checkout")
-    public Result<OrderDetail> checkout(@Valid @RequestBody CartSelectionRequest request, HttpSession session) {
-        return Result.success(shopping.checkout(CustomerSession.currentCustomerId(session), request.getCartItemIds()));
+    public Result<OrderDetail> checkout(@Valid @RequestBody CartCheckoutRequest request, HttpSession session) {
+        return Result.success(shopping.checkout(CustomerSession.currentCustomerId(session), request.getCartItemIds(),
+                request.getAddressId()));
     }
 
     @PostMapping("/cart/to-favorite")
