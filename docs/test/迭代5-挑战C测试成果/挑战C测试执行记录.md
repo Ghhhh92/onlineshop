@@ -34,12 +34,33 @@
 | 问题 | 根因 | 处理 |
 | --- | --- | --- |
 | 我新增的接口测试污染后续测试类 | REST Assured 走真实 HTTP，**不受测试事务回滚保护**，数据真实落库；只在 `@BeforeEach` 清库，跑完最后一个用例仍留有 customer / address 等数据，导致后面的 `ChallengeSchemaMapperTest`（`customer.username` 唯一约束冲突）与 `OrderLifecycleTest.defaultAddressAndOrderSnapshot`（查到 2 条地址）失败 | 在 `ChallengeCApiTest` 增加 `@AfterEach` 清理，前后各清一次 |
-| **缺陷 DEFECT-01（存量）**：`ProductImageTest` 3 失败 9 错误，`DirectoryNotEmptyException: test-uploads/after-sale` | 挑战 C 的售后图片存在 `test-uploads/after-sale/{客户id}/` 子目录，而 `ProductImageTest` 的清理只删平铺文件、`savedFiles()` 也只数平铺条目。`OrderLifecycleTest` 上传售后图片后（文件不随事务回滚），再跑 `ProductImageTest` 必失败——**单独跑 `ProductImageTest` 全绿，跟在其后跑必崩** | 修复测试代码：清理改递归删除，`savedFiles()` 只统计普通文件 |
+| **缺陷 DEFECT-01（存量）**：`ProductImageTest` 3 失败 9 错误，`DirectoryNotEmptyException: test-uploads/after-sale` | 挑战 C 的售后图片存在 `test-uploads/after-sale/{客户id}/` 子目录，而 `ProductImageTest` 的清理只删平铺文件、`savedFiles()` 也只数平铺条目。`OrderLifecycleTest` 上传售后图片后（文件不随事务回滚），再跑 `ProductImageTest` 必失败——**单独跑 `ProductImageTest` 全绿，跟在其后跑必崩** | 清理改递归删除已由 main 的 PR #28 修复（`af92665`）；本分支保留 `savedFiles()` 只统计普通文件的补充修正 |
 
 修复后全量重跑：**296 用例全绿**。
 
-## 四、结论
+## 四、前端联调 E2E（真实后端，无 mock）
 
-挑战需求 C 的 8 条需求（US-46～US-53）后端接口均有自动化覆盖并全量通过（296 用例），出口标准第 2 条「后端自动化用例全绿」满足。
+- 脚本：`frontend/tests/challenge-c-e2e.cjs`（Playwright + 真实 Spring Boot + H2 + Vite dev server）
+- 结果：**PASS**（`publish -> address -> cart checkout -> pay(fail then success) -> confirm/prepare/ship -> logistics -> confirm receipt -> after-sale apply -> seller result; no page errors`）
+- 覆盖链路：
 
-尚未完成：**前端 E2E**。仓库暂无收银台、地址、物流、售后页面与路由（前端由林炜博负责），待前端落地后补 `challenge-c-e2e.cjs`。
+| 步骤 | 需求 | 断言 |
+| --- | --- | --- |
+| 卖家发布商品 | — | 商品上架 |
+| 客户注册 → 新增收货地址 | US-48 | 首个地址自动为默认 |
+| 详情加购 → 购物车选地址下单 | US-48 / US-36(B) | 进入收银台 |
+| 收银台先模拟支付失败、再换支付宝支付成功 | US-46 | 失败留在待支付，成功转「已支付」 |
+| 卖家确认 → 备货完成 → 填物流发货 → 追加物流节点 | US-49 | 状态转「开始发货」，节点可见 |
+| 客户查看物流 → 确认收货 | US-50 / US-51 | 物流单号可见；订单转「交易完成」 |
+| 客户申请售后（标题/描述） | US-52 | 申请单「已提交」 |
+| 卖家录入退货结果 | US-53 | 申请转「已处理」 |
+
+> 运行前提：前端需包含挑战 C 页面（`feat/linweibo-challenge-c-frontend` 分支），后端需含 `OrderItemInfo.id` 字段（同一分支携带），否则「申请售后」按钮不显示。
+
+## 五、跨分支依赖提醒（需在合并前确认）
+
+前端分支 `feat/linweibo-challenge-c-frontend` 同时修改了后端 DTO：`OrderItemInfo` 增加 `id` 字段（售后申请需要订单明细 id）。**该后端改动目前不在 main 上**。若只合前端不合这处后端改动，「我的订单」里的「申请售后」按钮不会出现。建议合并时确保两者一起进 main，或在合并顺序上先合后端改动。
+
+## 六、结论
+
+挑战需求 C 的 8 条需求（US-46～US-53）接口测试与前端 E2E 均已覆盖并通过：后端全量回归 **296 用例全绿**，前端全链路 E2E **PASS**，出口标准第 1、2 条满足。
