@@ -125,7 +125,7 @@
             :rows="3"
             maxlength="1000"
             show-word-limit
-            placeholder="记录处理结果说明"
+            placeholder="选填，记录处理结果说明"
           />
         </el-form-item>
       </el-form>
@@ -167,7 +167,6 @@ const resultForm = reactive({
 
 const resultRules = {
   resultType: [{ required: true, message: '请选择结果类型', trigger: 'change' }],
-  remark: [{ required: true, whitespace: true, message: '请输入处理说明', trigger: 'blur' }],
 }
 
 function afterSaleStatusText(value) {
@@ -237,7 +236,7 @@ async function submitResult() {
   try {
     await finishAfterSale(current.value.id, {
       resultType: resultForm.resultType,
-      remark: resultForm.remark.trim(),
+      remark: resultForm.remark.trim() || undefined,
       refundAmount: resultForm.refundAmount || undefined,
       returnTrackingNo: resultForm.returnTrackingNo || undefined,
     })
