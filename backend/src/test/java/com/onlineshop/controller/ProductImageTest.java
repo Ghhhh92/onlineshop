@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -78,9 +79,13 @@ class ProductImageTest {
 
     @AfterEach
     void clearUploads() throws IOException {
-        try (Stream<Path> files = Files.list(productImageService.directory())) {
-            for (Path file : files.toList()) {
-                Files.deleteIfExists(file);
+        Path root = productImageService.directory();
+        try (Stream<Path> paths = Files.walk(root)) {
+            // 售后图片会放在 after-sale 子目录里，按深度倒序连子目录一起清理
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                if (!path.equals(root)) {
+                    Files.deleteIfExists(path);
+                }
             }
         }
     }
