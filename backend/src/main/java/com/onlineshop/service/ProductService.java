@@ -1,6 +1,7 @@
 package com.onlineshop.service;
 
 import com.onlineshop.common.BizException;
+import com.onlineshop.common.ProductAttributes;
 import com.onlineshop.common.RichTextSanitizer;
 import com.onlineshop.dto.PublishProductRequest;
 import com.onlineshop.entity.Product;
@@ -9,6 +10,7 @@ import com.onlineshop.mapper.ProductImageMapper;
 import com.onlineshop.mapper.ProductMapper;
 import com.onlineshop.statemachine.ProductStateMachine;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,11 +53,31 @@ public class ProductService {
         product.setPrice(request.getPrice().setScale(2, RoundingMode.UNNECESSARY));
         product.setStock(request.getStock());
         product.setCategoryId(request.getCategoryId());
+        product.setSku(normalizeSku(request.getSku()));
+        product.setAttributes(ProductAttributes.write(ProductAttributes.clean(request.getAttributes())));
         product.setStatus(ProductStatus.ON_SALE);
         product.setCreateTime(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
-        productMapper.insert(product);
+        if (product.getSku() != null && productMapper.selectBySku(product.getSku()) != null) {
+            throw new BizException("SKU 已存在");
+        }
+        try {
+            productMapper.insert(product);
+        } catch (DuplicateKeyException e) {
+            throw new BizException("SKU 已存在");
+        }
+        if (product.getSku() == null) {
+            product.setSku("P-" + product.getId());
+            productMapper.updateById(product);
+        }
         productImageMapper.insertAll(product.getId(), images);
         return product;
+    }
+
+    private String normalizeSku(String sku) {
+        if (sku == null || sku.isBlank()) {
+            return null;
+        }
+        return sku.trim();
     }
 
     /**

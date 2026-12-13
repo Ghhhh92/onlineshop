@@ -41,6 +41,12 @@ public class Product {
     /** 已预占库存（挑战需求 C）：下单预占，取消 / 超时释放，交易完成时转为实际扣减 */
     private Integer reservedStock;
 
+    /** 商品 SKU，唯一；可下单的颜色、尺寸等变体分别发布为独立商品 */
+    private String sku;
+
+    /** 结构化属性，JSON 对象，例如 {"颜色":"黑","容量":"500ml"} */
+    private String attributes;
+
     /** 所属二级类别 id，为空表示未分类 */
     private Long categoryId;
 

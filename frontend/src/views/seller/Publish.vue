@@ -41,6 +41,18 @@
           /></el-form-item>
           <el-form-item label="库存数量"><el-input-number v-model="form.stock" :min="1" :max="99999" :precision="0" /></el-form-item>
           <el-form-item label="二级类别（选填）"><el-select v-model="form.categoryId" clearable placeholder="未分类"><el-option-group v-for="root in categories" :key="root.id" :label="root.name"><el-option v-for="child in root.children" :key="child.id" :label="child.name" :value="child.id" /></el-option-group></el-select></el-form-item>
+          <el-form-item label="商品 SKU（选填）">
+            <el-input v-model="form.sku" maxlength="50" placeholder="不填自动生成，例如 SKU-CUP-500" />
+            <p class="muted">颜色、尺寸等可下单变体请分别发布为独立商品，并使用不同 SKU。</p>
+          </el-form-item>
+          <el-form-item label="商品属性（选填，供智能体检索）">
+            <div v-for="(attr, index) in attributes" :key="index" class="attr-row">
+              <el-input v-model="attr.key" maxlength="30" placeholder="属性名，如 容量" />
+              <el-input v-model="attr.value" maxlength="100" placeholder="属性值，如 500ml" />
+              <el-button :disabled="attributes.length === 1" @click="attributes.splice(index, 1)">移除</el-button>
+            </div>
+            <el-button :disabled="attributes.length >= 20" @click="attributes.push({ key: '', value: '' })">添加属性</el-button>
+          </el-form-item>
           <el-button
             type="primary"
             native-type="submit"
@@ -89,12 +101,14 @@ const router = useRouter(),
   loading = ref(false),
   categories = ref([]);
 const images = ref([]), uploading = ref(false), descriptionUploading = ref(false);
+const attributes = ref([{ key: "", value: "" }]);
 const form = reactive({
   name: "",
   description: "",
   price: undefined,
   stock: 1,
   categoryId: undefined,
+  sku: "",
 });
 const rules = {
   name: [
@@ -137,6 +151,15 @@ async function submit() {
   )
     return;
   if (!Number.isInteger(form.stock) || form.stock < 1 || form.stock > 99999) { ElMessage.warning("库存需为 1～99999 的整数"); return; }
+  const attrs = {};
+  for (const attr of attributes.value) {
+    const key = attr.key.trim();
+    const value = attr.value.trim();
+    if (!key && !value) continue;
+    if (!key || !value) { ElMessage.warning("属性名和属性值要成对填写"); return; }
+    if (attrs[key] !== undefined) { ElMessage.warning(`属性「${key}」重复`); return; }
+    attrs[key] = value;
+  }
   loading.value = true;
   try {
     await publishProduct({
@@ -145,6 +168,8 @@ async function submit() {
       images: [...images.value],
       categoryId: form.categoryId || undefined,
       description: form.description.trim(),
+      sku: form.sku.trim() || undefined,
+      attributes: Object.keys(attrs).length ? attrs : undefined,
     });
     ElMessage.success("商品发布成功");
     await router.push("/seller/products");
@@ -156,3 +181,12 @@ async function submit() {
 }
 onMounted(async () => { try { categories.value = await getCategories(); } catch { ElMessage.error("类别加载失败，请刷新重试"); } });
 </script>
+
+<style scoped>
+.attr-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+</style>

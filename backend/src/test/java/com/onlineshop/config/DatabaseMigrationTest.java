@@ -54,7 +54,7 @@ class DatabaseMigrationTest {
     @DisplayName("启动时执行完全部迁移脚本")
     void allMigrationsApplied() {
         assertThat(Arrays.stream(flyway.info().applied()).map(MigrationInfo::getVersion).map(Object::toString))
-                .contains("1", "2", "3", "4");
+                .contains("1", "2", "3", "4", "10", "11", "12");
         assertThat(flyway.info().pending()).isEmpty();
     }
 
@@ -65,11 +65,15 @@ class DatabaseMigrationTest {
         for (String table : new String[]{"seller", "product", "purchase_intent", "category", "product_image", "customer"}) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class)).isNotNull();
         }
-        assertThat(indexNames(dataSource, "product")).contains("idx_product_status_time", "idx_product_category_time");
+        assertThat(indexNames(dataSource, "product"))
+                .contains("idx_product_status_time", "idx_product_category_time", "uk_product_sku");
         assertThat(indexNames(dataSource, "purchase_intent")).contains("idx_intent_product_status", "idx_intent_customer_time");
         assertThat(indexNames(dataSource, "category")).contains("uk_category_parent_name");
         assertThat(indexNames(dataSource, "product_image")).contains("idx_product_image_product");
         assertThat(indexNames(dataSource, "customer")).contains("idx_customer_create_time");
+        for (String table : new String[]{"agent_cart", "agent_idempotency", "agent_checkout_session"}) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class)).isNotNull();
+        }
     }
 
     @Test
@@ -122,6 +126,8 @@ class DatabaseMigrationTest {
         migrateWithAppSettings(existing);
 
         assertThat(jdbc.queryForObject("SELECT stock FROM product WHERE name = '已有商品'", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT sku FROM product WHERE name = '已有商品'", String.class))
+                .isEqualTo("P-" + jdbc.queryForObject("SELECT id FROM product WHERE name = '已有商品'", Long.class));
         assertThat(jdbc.queryForObject("SELECT stock FROM product WHERE name = '已售出的台灯'", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT category_id FROM product WHERE name = '已有商品'", Long.class)).isNull();
         assertThat(jdbc.queryForList("SELECT url FROM product_image", String.class)).containsExactly("/api/uploads/lamp.png");

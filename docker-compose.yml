@@ -30,6 +30,10 @@ services:
       DB_URL: "jdbc:mysql://db:3306/onlineshop?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"
       DB_USERNAME: root
       DB_PASSWORD: root
+      AGENT_API_KEY: "${AGENT_API_KEY:-group3-agent-key}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8000}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-flash}"
     depends_on:
       db:
         condition: service_healthy
