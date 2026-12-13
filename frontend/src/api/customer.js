@@ -80,6 +80,21 @@ export function getOrderDetail(id) {
   return http.get(`/customer/order/${id}`)
 }
 
+/** 订单认领页摘要（未登录也可查看脱敏信息） */
+export function getClaim(token) {
+  return http.get(`/claim/${encodeURIComponent(token)}`)
+}
+
+/** 登录后认领订单 */
+export function claimOrder(token, phoneLast4) {
+  return http.post(`/claim/${encodeURIComponent(token)}`, { phoneLast4 })
+}
+
+/** 给已生成订单补填/修改收货地址 */
+export function updateOrderAddress(orderId, data) {
+  return http.post(`/customer/order/${orderId}/address`, data)
+}
+
 /** 客户取消订单（开始发货前） */
 export function cancelCustomerOrder(id) {
   return http.post(`/customer/order/${id}/cancel`)

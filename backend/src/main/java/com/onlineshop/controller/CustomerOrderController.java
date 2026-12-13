@@ -4,6 +4,7 @@ import com.onlineshop.auth.CustomerSession;
 import com.onlineshop.auth.RequireCustomerLogin;
 import com.onlineshop.common.Result;
 import com.onlineshop.dto.CreateOrderRequest;
+import com.onlineshop.dto.AddressRequest;
 import com.onlineshop.dto.LogisticsInfo;
 import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
@@ -79,6 +80,18 @@ public class CustomerOrderController {
     @GetMapping("/{id}/logistics")
     public Result<LogisticsInfo> logistics(@PathVariable Long id, HttpSession session) {
         return Result.success(logisticsService.customerLogistics(CustomerSession.currentCustomerId(session), id));
+    }
+
+    /**
+     * 买家给已生成订单补填/修改收货地址（ACP 订单常用）。
+     */
+    @RequireCustomerLogin
+    @PostMapping("/{id}/address")
+    public Result<OrderDetail> updateAddress(@PathVariable Long id,
+                                             @Valid @RequestBody AddressRequest request,
+                                             HttpSession session) {
+        return Result.success(orderService.updateAddress(
+                CustomerSession.currentCustomerId(session), id, request));
     }
 
     /**

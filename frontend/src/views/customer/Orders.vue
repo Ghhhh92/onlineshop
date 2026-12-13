@@ -61,6 +61,13 @@
               去支付
             </el-button>
             <el-button
+              v-if="canEditAddress(order.status)"
+              size="small"
+              @click="openAddress(order)"
+            >
+              补/改地址
+            </el-button>
+            <el-button
               v-if="canConfirmReceipt(order.status)"
               size="small"
               type="success"
@@ -137,7 +144,31 @@
             </el-table-column>
           </el-table>
           <p v-if="detail" class="detail-total">订单金额：￥{{ Number(detail.totalAmount || 0).toFixed(2) }}</p>
+          <div v-if="detail && canEditAddress(detail.status)" class="detail-address-action">
+            <el-button type="primary" plain size="small" @click="openAddress(detail)">补填/修改收货地址</el-button>
+          </div>
         </div>
+      </el-dialog>
+
+      <el-dialog v-model="addressVisible" title="补填/修改收货地址" width="min(560px, 94vw)">
+        <el-form label-position="top" @submit.prevent>
+          <el-form-item label="收货人" required>
+            <el-input v-model="addressForm.receiverName" maxlength="100" placeholder="请输入收货人姓名" />
+          </el-form-item>
+          <el-form-item label="联系电话" required>
+            <el-input v-model="addressForm.phone" maxlength="32" placeholder="请输入联系电话" />
+          </el-form-item>
+          <el-form-item label="所在地区" required>
+            <el-input v-model="addressForm.region" maxlength="150" placeholder="如：浙江杭州" />
+          </el-form-item>
+          <el-form-item label="详细地址" required>
+            <el-input v-model="addressForm.detail" maxlength="255" placeholder="如：浙江工商大学下沙校区" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="addressVisible = false">取消</el-button>
+          <el-button type="primary" :loading="addressSaving" @click="saveAddress">保存</el-button>
+        </template>
       </el-dialog>
 
       <el-dialog v-model="logisticsVisible" title="物流信息" width="min(620px, 94vw)">
@@ -167,7 +198,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import BuyerLayout from '@/components/BuyerLayout.vue'
@@ -177,6 +208,7 @@ import {
   cancelCustomerOrder,
   confirmReceipt as confirmReceiptApi,
   getOrderLogistics,
+  updateOrderAddress,
 } from '@/api/customer'
 import {
   ORDER_STATUS,
@@ -206,6 +238,11 @@ const detail = ref(null)
 const logisticsVisible = ref(false)
 const logisticsLoading = ref(false)
 const logistics = ref(null)
+
+const addressVisible = ref(false)
+const addressSaving = ref(false)
+const addressOrder = ref(null)
+const addressForm = reactive({ receiverName: '', phone: '', region: '', detail: '' })
 
 const PAY_METHODS = {
   BANK_CARD: '银行卡',
@@ -301,6 +338,53 @@ async function openLogistics(order) {
 function applyAfterSale(itemId) {
   detailVisible.value = false
   router.push(`/customer/after-sale/apply/${itemId}`)
+}
+
+function canEditAddress(status) {
+  return status === 'UNPAID' || status === 'PAID'
+}
+
+function openAddress(order) {
+  addressOrder.value = order
+  const address = order.receiverAddress || ''
+  const split = address.indexOf(' ')
+  addressForm.receiverName = order.receiverName && order.receiverName !== '智能体买家' ? order.receiverName : ''
+  addressForm.phone = order.receiverPhone && order.receiverPhone !== '00000000000' ? order.receiverPhone : ''
+  addressForm.region = split > 0 ? address.slice(0, split) : ''
+  addressForm.detail = split > 0 ? address.slice(split + 1) : ''
+  if (address.includes('待买家在 Web 商城补充收货地址')) {
+    addressForm.region = ''
+    addressForm.detail = ''
+  }
+  addressVisible.value = true
+}
+
+async function saveAddress() {
+  if (!addressOrder.value) return
+  const form = {
+    receiverName: addressForm.receiverName.trim(),
+    phone: addressForm.phone.trim(),
+    region: addressForm.region.trim(),
+    detail: addressForm.detail.trim(),
+  }
+  if (!form.receiverName || !form.phone || !form.region || !form.detail) {
+    ElMessage.warning('请把收货人、电话、地区和详细地址填写完整')
+    return
+  }
+  addressSaving.value = true
+  try {
+    await updateOrderAddress(addressOrder.value.id, form)
+    ElMessage.success('收货地址已保存')
+    addressVisible.value = false
+    await load()
+    if (detailVisible.value && detail.value?.id === addressOrder.value.id) {
+      detail.value = await getOrderDetail(addressOrder.value.id)
+    }
+  } catch {
+    // 错误提示由 http 拦截器统一处理
+  } finally {
+    addressSaving.value = false
+  }
 }
 
 onMounted(async () => {
@@ -428,6 +512,11 @@ onMounted(async () => {
   text-align: right;
   color: #168675;
   font-weight: 800;
+}
+
+.detail-address-action {
+  margin-top: 12px;
+  text-align: right;
 }
 
 .logistics-timeline {

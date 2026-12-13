@@ -34,6 +34,24 @@ public interface ProductMapper extends BaseMapper<Product> {
     }
 
     /**
+     * 按 SKU 查商品，不存在时返回 null。
+     */
+    default Product selectBySku(String sku) {
+        return selectOne(Wrappers.<Product>lambdaQuery().eq(Product::getSku, sku));
+    }
+
+    /**
+     * 智能体 feed 只提供当前可下单的在售商品；已冻结、售罄、下架商品不进入交易链路。
+     */
+    default Page<Product> selectAgentFeedPage(Page<Product> page) {
+        return selectPage(page, Wrappers.<Product>lambdaQuery()
+                .eq(Product::getStatus, ProductStatus.ON_SALE)
+                .gt(Product::getStock, 0)
+                .orderByDesc(Product::getCreateTime)
+                .orderByDesc(Product::getId));
+    }
+
+    /**
      * 按 id 查商品，并对这一行加锁（SELECT … FOR UPDATE），不存在时返回 null。
      * 只能在事务里调用：同一件商品的排队操作会按顺序执行，事务结束才释放锁；不同商品互不影响。
      */

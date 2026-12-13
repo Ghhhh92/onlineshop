@@ -1,5 +1,6 @@
 package com.onlineshop.config;
 
+import com.onlineshop.auth.AgentAuthInterceptor;
 import com.onlineshop.auth.CustomerLoginInterceptor;
 import com.onlineshop.auth.LoginInterceptor;
 import com.onlineshop.service.ProductImageService;
@@ -21,6 +22,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     private final LoginInterceptor loginInterceptor;
     private final CustomerLoginInterceptor customerLoginInterceptor;
+    private final AgentAuthInterceptor agentAuthInterceptor;
     private final ProductImageService productImageService;
 
     @Override
@@ -28,6 +30,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
         // 卖家拦截器只对标了 @RequireLogin 的接口生效，客户拦截器只对标了 @RequireCustomerLogin 的接口生效，其余接口直接放行
         registry.addInterceptor(loginInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(customerLoginInterceptor).addPathPatterns("/api/**");
+        registry.addInterceptor(agentAuthInterceptor)
+                .addPathPatterns("/api/agent/**", "/carts/**", "/checkout_sessions/**");
     }
 
     @Override

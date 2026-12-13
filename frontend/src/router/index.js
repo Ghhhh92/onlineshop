@@ -18,6 +18,7 @@ const routes = [
   { path: '/query', name: 'Query', component: () => import('@/views/buyer/Query.vue') },
 
   // 客户端
+  { path: '/claim/:token', name: 'OrderClaim', component: () => import('@/views/customer/Claim.vue') },
   { path: '/customer/login', name: 'CustomerLogin', component: () => import('@/views/customer/Login.vue') },
   { path: '/customer/register', name: 'CustomerRegister', component: () => import('@/views/customer/Register.vue') },
   {

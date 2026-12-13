@@ -12,6 +12,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 发布商品请求（US-13、US-26、US-33、US-35）：名称、价格和库存必填，描述、图片和类别选填。
@@ -49,4 +50,12 @@ public class PublishProductRequest {
     /** 所属二级类别 id，不选时为未分类 */
     @Positive(message = "类别不正确")
     private Long categoryId;
+
+    /** 商品 SKU，选填；不填时发布后生成 P-{id} */
+    @Size(max = 50, message = "SKU 不能超过 50 个字符")
+    private String sku;
+
+    /** 结构化属性，选填，例如 {"颜色":"黑","容量":"500ml"} */
+    @Size(max = 20, message = "商品属性最多 20 项")
+    private Map<String, Object> attributes;
 }

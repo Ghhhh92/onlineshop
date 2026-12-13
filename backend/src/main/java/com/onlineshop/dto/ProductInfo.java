@@ -1,11 +1,13 @@
 package com.onlineshop.dto;
 
+import com.onlineshop.common.ProductAttributes;
 import com.onlineshop.entity.Product;
 import com.onlineshop.enums.ProductStatus;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 返回给前端的商品信息
@@ -20,6 +22,8 @@ import java.util.List;
  * @param reservedStock 已预占库存
  * @param availableStock 可用库存（库存总量 - 已预占），买家下单以它为准
  * @param categoryId  所属二级类别 id，未分类时为 null
+ * @param sku         商品 SKU，用于智能体商品检索与对账
+ * @param attributes  结构化属性，没有属性时为空对象
  * @param status      状态（ON_SALE / FROZEN / DELISTED）
  * @param statusText  状态的中文（在售 / 已冻结 / 已下架）
  * @param createTime  发布时间
@@ -29,7 +33,8 @@ import java.util.List;
  */
 public record ProductInfo(Long id, String name, String description, String image, List<String> images,
                           BigDecimal price, Integer stock, Integer reservedStock, Integer availableStock,
-                          Long categoryId, ProductStatus status, String statusText,
+                          Long categoryId, String sku, Map<String, Object> attributes,
+                          ProductStatus status, String statusText,
                           LocalDateTime createTime, LocalDateTime finishTime) {
 
     /**
@@ -40,6 +45,7 @@ public record ProductInfo(Long id, String name, String description, String image
         int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
         return new ProductInfo(product.getId(), product.getName(), product.getDescription(), product.getImage(),
                 images, product.getPrice(), stock, reserved, Math.max(0, stock - reserved), product.getCategoryId(),
+                product.getSku(), ProductAttributes.parse(product.getAttributes()),
                 product.getStatus(), product.getStatus().getDesc(),
                 product.getCreateTime(), product.getFinishTime());
     }

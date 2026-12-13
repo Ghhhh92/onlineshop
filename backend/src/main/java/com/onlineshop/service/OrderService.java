@@ -7,6 +7,7 @@ import com.onlineshop.dto.OrderDetail;
 import com.onlineshop.dto.OrderLine;
 import com.onlineshop.dto.PageResult;
 import com.onlineshop.dto.ShipOrderRequest;
+import com.onlineshop.dto.AddressRequest;
 import com.onlineshop.entity.AfterSale;
 import com.onlineshop.entity.Customer;
 import com.onlineshop.entity.CustomerAddress;
@@ -15,6 +16,7 @@ import com.onlineshop.entity.CustomerOrderItem;
 import com.onlineshop.entity.OrderPayment;
 import com.onlineshop.entity.OrderRefund;
 import com.onlineshop.entity.Product;
+import com.onlineshop.enums.OrderSource;
 import com.onlineshop.enums.OrderStatus;
 import com.onlineshop.enums.PaymentMethod;
 import com.onlineshop.enums.PaymentStatus;
@@ -94,8 +96,23 @@ public class OrderService {
      */
     @Transactional
     public OrderDetail place(Long customerId, List<OrderLine> lines, Long addressId) {
-        CustomerAddress address = addresses.forOrder(customerId, addressId);
-        List<CustomerOrderItem> items = buildItems(lines);
+        return place(customerId, lines, addresses.forOrder(customerId, addressId), null, null, OrderSource.WEB);
+    }
+
+    /**
+     * 智能体完成结算时使用：显式传入地址则沿用 Web 地址；未传地址也允许先生成订单，
+     * 由买家之后在 Web 商城补充。ACP 订单直接扣减 stock，初始状态为 UNPAID。
+     */
+    @Transactional
+    public OrderDetail placeForAgent(Long customerId, List<OrderLine> lines, Long addressId,
+                                     String buyerName, String buyerPhone) {
+        CustomerAddress address = addressId == null ? null : addresses.forOrder(customerId, addressId);
+        return place(customerId, lines, address, buyerName, buyerPhone, OrderSource.AGENT);
+    }
+
+    private OrderDetail place(Long customerId, List<OrderLine> lines, CustomerAddress address,
+                              String buyerName, String buyerPhone, OrderSource source) {
+        List<CustomerOrderItem> items = buildItems(lines, source);
         BigDecimal total = items.stream()
                 .map(item -> item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -105,11 +122,21 @@ public class OrderService {
         CustomerOrder order = new CustomerOrder();
         order.setOrderNo(nextOrderNo(now));
         order.setCustomerId(customerId);
-        order.setStatus(OrderStatus.PENDING);
+        order.setStatus(source == OrderSource.AGENT ? OrderStatus.UNPAID : OrderStatus.PENDING);
+        order.setSource(source);
+        if (source == OrderSource.AGENT) {
+            order.setAgentCustomerId(customerId);
+        }
         order.setTotalAmount(total);
-        order.setReceiverName(address.getReceiverName());
-        order.setReceiverPhone(address.getPhone());
-        order.setReceiverAddress(address.getRegion() + " " + address.getDetail());
+        if (address != null) {
+            order.setReceiverName(address.getReceiverName());
+            order.setReceiverPhone(address.getPhone());
+            order.setReceiverAddress(address.getRegion() + " " + address.getDetail());
+        } else {
+            order.setReceiverName(buyerName == null || buyerName.isBlank() ? "智能体买家" : buyerName);
+            order.setReceiverPhone(buyerPhone == null ? "00000000000" : buyerPhone);
+            order.setReceiverAddress("待买家在 Web 商城补充收货地址");
+        }
         order.setCreateTime(now);
         order.setUpdateTime(now);
         orderMapper.insert(order);
@@ -117,7 +144,10 @@ public class OrderService {
         for (CustomerOrderItem item : items) {
             item.setOrderId(order.getId());
             itemMapper.insert(item);
-            if (!productMapper.reserveStock(item.getProductId(), item.getQuantity())) {
+            boolean stockOk = source == OrderSource.AGENT
+                    ? productMapper.decreaseStock(item.getProductId(), item.getQuantity())
+                    : productMapper.reserveStock(item.getProductId(), item.getQuantity());
+            if (!stockOk) {
                 throw new BizException("商品「" + item.getProductName() + "」库存不足");
             }
         }
@@ -127,7 +157,7 @@ public class OrderService {
     /**
      * 校验商品并生成明细，同商品合并数量。商品名与单价在下单时固定下来作为快照。
      */
-    private List<CustomerOrderItem> buildItems(List<OrderLine> lines) {
+    private List<CustomerOrderItem> buildItems(List<OrderLine> lines, OrderSource source) {
         if (lines == null || lines.isEmpty()) {
             throw new BizException("请选择要购买的商品");
         }
@@ -151,7 +181,9 @@ public class OrderService {
             if (product.getStatus() != ProductStatus.ON_SALE) {
                 throw new BizException("商品「" + product.getName() + "」已下架，不能下单");
             }
-            int available = (product.getStock() == null ? 0 : product.getStock())
+            int available = source == OrderSource.AGENT
+                    ? (product.getStock() == null ? 0 : product.getStock())
+                    : (product.getStock() == null ? 0 : product.getStock())
                     - (product.getReservedStock() == null ? 0 : product.getReservedStock());
             if (available < entry.getValue()) {
                 throw new BizException("商品「" + product.getName() + "」库存不足");
@@ -252,6 +284,26 @@ public class OrderService {
     // ===== 商家推进状态 =====
 
     /**
+     * 买家在 Web 给已生成订单补填/修改收货地址。
+     * 发货前都可以补；发货后地址已用于物流，不再允许修改。
+     */
+    @Transactional
+    public OrderDetail updateAddress(Long customerId, Long orderId, AddressRequest request) {
+        CustomerOrder order = getForUpdate(orderId);
+        requireOwner(order, customerId);
+        if (order.getStatus() == OrderStatus.SHIPPED
+                || order.getStatus() == OrderStatus.COMPLETED
+                || order.getStatus() == OrderStatus.CANCELED) {
+            throw new BizException("订单已发货或已结束，不能修改收货地址");
+        }
+        order.setReceiverName(request.receiverName().trim());
+        order.setReceiverPhone(request.phone().trim());
+        order.setReceiverAddress(request.region().trim() + " " + request.detail().trim());
+        order.setUpdateTime(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
+        orderMapper.updateById(order);
+        return detailOf(order);
+    }
+    /**
      * 商家确认：已支付 → 商家确认（未支付订单不能确认）
      */
     @Transactional
@@ -275,7 +327,8 @@ public class OrderService {
 
     /**
      * 开始发货：备货完成 → 开始发货。
-     * 下单时已经预占库存，这里只确认本单的预占量仍然有效（未被释放）。
+     * Web 订单下单时已经预占库存，这里只确认本单的预占量仍然有效；
+     * ACP 订单在 complete 时已直扣 stock，不再检查预占量。
      */
     @Transactional
     public OrderDetail ship(Long orderId, ShipOrderRequest request) {
@@ -283,15 +336,18 @@ public class OrderService {
         if (order.getStatus() != OrderStatus.PREPARED) {
             throw new BizException("只有备货完成的订单可以发货");
         }
+        requireAddressComplete(order);
         List<CustomerOrderItem> items = reservedItems(orderId);
         for (CustomerOrderItem item : items) {
             Product product = productMapper.selectById(item.getProductId());
             if (product == null) {
                 throw new BizException("商品「" + item.getProductName() + "」不存在，无法发货");
             }
-            int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
-            if (reserved < item.getQuantity()) {
-                throw new BizException("商品「" + item.getProductName() + "」库存不足，无法发货");
+            if (order.getSource() != OrderSource.AGENT) {
+                int reserved = product.getReservedStock() == null ? 0 : product.getReservedStock();
+                if (reserved < item.getQuantity()) {
+                    throw new BizException("商品「" + item.getProductName() + "」库存不足，无法发货");
+                }
             }
         }
         order.setLogisticsCompany(request.logisticsCompany().trim());
@@ -303,7 +359,7 @@ public class OrderService {
 
     /**
      * 客户确认收货：开始发货 → 交易完成。
-     * 逐商品把预占转为实际扣减，扣到 0 的商品经商品状态机转为售罄；任一商品预占不足则整单拦截。
+     * Web 订单逐商品把预占转为实际扣减；ACP 订单在 complete 时已扣 stock，只做状态流转。
      */
     @Transactional
     public OrderDetail confirmReceipt(Long customerId, Long orderId) {
@@ -313,9 +369,11 @@ public class OrderService {
             throw new BizException("只有开始发货的订单可以确认收货");
         }
         List<CustomerOrderItem> items = reservedItems(orderId);
-        for (CustomerOrderItem item : items) {
-            if (!productMapper.completeReservation(item.getProductId(), item.getQuantity())) {
-                throw new BizException("商品「" + item.getProductName() + "」库存不足，无法完成交易");
+        if (order.getSource() != OrderSource.AGENT) {
+            for (CustomerOrderItem item : items) {
+                if (!productMapper.completeReservation(item.getProductId(), item.getQuantity())) {
+                    throw new BizException("商品「" + item.getProductName() + "」库存不足，无法完成交易");
+                }
             }
         }
         for (CustomerOrderItem item : items) {
@@ -429,12 +487,17 @@ public class OrderService {
     }
 
     /**
-     * 取消并释放预占：状态机校验 → 释放库存 → 已支付订单写退款记录
+     * 取消并释放库存：状态机校验 → 按订单来源回补 → 已支付订单写退款记录。
+     * Web 订单释放 reserved_stock；ACP 订单直接回补 stock。
      */
     private void cancelAndRestock(CustomerOrder order, boolean byCustomer) {
         boolean paid = isPaid(order.getStatus());
         orderStateMachine.cancel(order, byCustomer);
-        releaseReservations(order);
+        if (order.getSource() == OrderSource.AGENT) {
+            restockDirect(order);
+        } else {
+            releaseReservations(order);
+        }
         if (paid) {
             BigDecimal refunded = refundMapper.selectByOrderId(order.getId()).stream()
                     .filter(refund -> refund.getStatus() == RefundStatus.SUCCESS)
@@ -461,6 +524,27 @@ public class OrderService {
     private void releaseReservations(CustomerOrder order) {
         for (CustomerOrderItem item : reservedItems(order.getId())) {
             productMapper.releaseReservation(item.getProductId(), item.getQuantity());
+        }
+    }
+
+    /**
+     * ACP 订单取消/超时：直接回补 stock。
+     */
+    private void restockDirect(CustomerOrder order) {
+        for (CustomerOrderItem item : reservedItems(order.getId())) {
+            productMapper.increaseStock(item.getProductId(), item.getQuantity());
+        }
+    }
+
+    /**
+     * 发货前必须确认收货地址已补齐；ACP 订单可能先生成无地址订单。
+     */
+    private void requireAddressComplete(CustomerOrder order) {
+        String address = order.getReceiverAddress();
+        String phone = order.getReceiverPhone();
+        if (address == null || address.isBlank() || address.contains("待买家在 Web 商城补充收货地址")
+                || phone == null || phone.isBlank() || "00000000000".equals(phone)) {
+            throw new BizException("请先补充收货地址再发货");
         }
     }
 

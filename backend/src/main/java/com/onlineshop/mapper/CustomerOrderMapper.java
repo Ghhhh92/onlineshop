@@ -30,6 +30,18 @@ public interface CustomerOrderMapper extends BaseMapper<CustomerOrder> {
     }
 
     /**
+     * 按认领 token 哈希查找订单；forUpdate 时加行锁，避免两个买家同时认领。
+     */
+    default CustomerOrder selectByClaimTokenHash(String hash, boolean forUpdate) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CustomerOrder> query =
+                Wrappers.<CustomerOrder>lambdaQuery().eq(CustomerOrder::getClaimTokenHash, hash);
+        if (forUpdate) {
+            query.last("FOR UPDATE");
+        }
+        return selectOne(query);
+    }
+
+    /**
      * 下单时间早于 cutoff 的未支付订单（客户下单、待支付），支付超时任务用
      */
     default List<CustomerOrder> selectUnpaidCreatedBefore(LocalDateTime cutoff) {
