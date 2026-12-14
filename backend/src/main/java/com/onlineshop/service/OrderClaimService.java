@@ -160,10 +160,11 @@ public class OrderClaimService {
     }
 
     private static boolean phoneMatches(String phone, String last4) {
-        if (last4 == null || last4.isBlank() || phone == null || phone.length() < 4) {
+        if (last4 == null || phone == null) {
             return false;
         }
-        return phone.endsWith(last4.trim());
+        String suffix = last4.strip();
+        return suffix.matches("[0-9]{4}") && phone.endsWith(suffix);
     }
 
     private static String maskName(String name) {
@@ -180,10 +181,8 @@ public class OrderClaimService {
         if (phone == null || phone.isBlank() || PLACEHOLDER_PHONE.equals(phone)) {
             return "待补充";
         }
-        if (phone.length() <= 4) {
-            return "****";
-        }
-        return phone.substring(0, Math.min(3, phone.length() - 4)) + "****" + phone.substring(phone.length() - 4);
+        int visible = Math.min(3, Math.max(0, phone.length() - 4));
+        return phone.substring(0, visible) + "****";
     }
 
     private static String maskAddress(String address) {
