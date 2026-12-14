@@ -23,6 +23,10 @@ shop:
   upload:
     # 测试上传的图片放在 target 下，mvn clean 时一起删除
     dir: target/test-uploads
+  chat:
+    # 测试固定使用规则回答：显式置空，避免本机环境变量 DEEPSEEK_API_KEY 让用例真实调用模型，
+    # 导致断言结果随模型输出波动
+    deepseek-api-key: ""
 
 logging:
   level:
