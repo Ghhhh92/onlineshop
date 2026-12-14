@@ -30,7 +30,7 @@
             title="认领链接已过期，请让商家重新生成或联系商家处理。"
           />
           <el-alert
-            v-else-if="summary.claimed && !summary.canOperate"
+            v-else-if="loggedIn && summary.claimed && !summary.canOperate"
             type="warning"
             :closable="false"
             show-icon
@@ -45,8 +45,8 @@
           />
 
           <div class="claim-actions">
-            <el-button v-if="!loggedIn && !summary.expired && !summary.claimed" type="primary" @click="goLogin">
-              登录后认领
+            <el-button v-if="!loggedIn && !summary.expired" type="primary" @click="goLogin">
+              {{ summary.claimed ? '登录后查看' : '登录后认领' }}
             </el-button>
             <template v-else-if="summary.canOperate">
               <el-button type="primary" @click="goOrders">进入我的订单</el-button>
@@ -109,13 +109,14 @@ function goOrders() {
 
 async function claim() {
   if (!summary.value) return
-  if (summary.value.requiresPhoneLast4 && !phoneLast4.value.trim()) {
-    ElMessage.warning('请输入收货手机号后四位')
+  const suffix = phoneLast4.value.trim()
+  if (summary.value.requiresPhoneLast4 && !/^[0-9]{4}$/.test(suffix)) {
+    ElMessage.warning('请输入 4 位数字')
     return
   }
   claiming.value = true
   try {
-    summary.value = await claimOrder(route.params.token, phoneLast4.value.trim())
+    summary.value = await claimOrder(route.params.token, suffix)
     ElMessage.success('认领成功')
     goOrders()
   } catch {
