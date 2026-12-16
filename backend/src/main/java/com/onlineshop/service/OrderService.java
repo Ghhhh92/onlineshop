@@ -84,6 +84,10 @@ public class OrderService {
     private long payTimeoutHours = 24;
 
     private final SecureRandom random = new SecureRandom();
+    /** 同一秒内递增生成序号，避免同秒多笔单号随机碰撞 */
+    private final Object noLock = new Object();
+    private String noSecond = "";
+    private int noSequence = -1;
 
     // ===== 下单 =====
 
@@ -641,9 +645,20 @@ public class OrderService {
     }
 
     /**
-     * 支付单号、退款单号等业务编号：前缀 + 时间到秒 + 4 位随机数字
+     * 支付单号、退款单号等业务编号：前缀 + 时间到秒 + 4 位序号。
+     * 同一秒内用递增序号而不是独立随机数，避免同秒多笔退款/支付随机碰撞；
+     * 跨秒重新随机取起点，保持不可预测性。
      */
     private String nextNo(String prefix, LocalDateTime now) {
-        return prefix + now.format(ORDER_NO_TIME) + String.format("%04d", random.nextInt(10000));
+        String second = now.format(ORDER_NO_TIME);
+        synchronized (noLock) {
+            if (!second.equals(noSecond)) {
+                noSecond = second;
+                noSequence = random.nextInt(10000);
+            } else {
+                noSequence = (noSequence + 1) % 10000;
+            }
+            return prefix + second + String.format("%04d", noSequence);
+        }
     }
 }
